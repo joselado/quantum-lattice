@@ -732,7 +732,8 @@ happens to live in today. Conversions already made: `dos.dos` →
 `h.get_multi_fermi_surface`, `ldos.multi_ldos` → `h.get_multildos`,
 `ldos.ldos` → `h.get_ldos`, `klist.default` → `g.get_default_kpath`,
 `sculpt.remove`/`remove_unibonded` → `g.remove`/`g.clean`,
-`meanfield.VJinteraction`/`Vinteraction` → `h.get_mean_field_hamiltonian`.
+`meanfield.VJinteraction`/`Vinteraction` → `h.get_mean_field_hamiltonian`
+(but see below: the SCF buttons keep the module functions).
 
 Before converting one, check the method body in `pysrc/pyqula/` — a
 bound method whose name merely *sounds* right is not necessarily the same
@@ -743,13 +744,14 @@ call, and some deliberately stayed on the module function:
 - `Geometry.remove()` dispatches on `type(i)==list`, so a numpy array of
   indices must be converted to a plain list of ints first (see
   `interfacetk.modify_geometry`) or it is silently wrapped as one element.
-- `h.get_mean_field_hamiltonian()` returns only the converged Hamiltonian,
-  discarding the SCF object — so `common.solve_scf()` uses it, but
-  `solve_scf_identify_symmetry_breaking()` still calls
-  `meanfield.VJinteraction`/`Vinteraction` directly, since it needs
-  `scf.identify_symmetry_breaking()`. It dispatches on `h.has_spin`
-  internally (VJinteraction vs Vinteraction), exactly as the two callers'
-  own `h.has_spin` branch does.
+- `h.get_mean_field_hamiltonian()` returns only the converged Hamiltonian
+  and raises `MeanFieldConvergenceError` when the loop stops at `maxiter`,
+  whatever `check_convergence` says. The window keeps the last iteration
+  and warns instead (`warn_if_scf_unconverged`), so `common.solve_scf()`,
+  `solve_scf_identify_symmetry_breaking()` and the code the "pyqula code"
+  tab emits all call `meanfield.VJinteraction`/`Vinteraction` directly with
+  `check_convergence=False`, branching on `h.has_spin` the way the bound
+  method does internally.
 - `h.get_topological_invariant()` is a dimensionality/symmetry dispatcher,
   not a replacement for `topology.z2_vanderbilt`.
 - No bound equivalent exists (as of the current vendored copy) for
@@ -1184,11 +1186,11 @@ the GUI. Retrofitting this onto another mode:
    `0d.py`/`1d.py` both call this file's own `common.solve_scf()`
    (`richer=False`) while `2d.py` (and `3d.py`, if/when it gets this
    feature) has its own richer `solve_scf()` that passes `tol=`
-   instead of `T=` (`richer=True`) - see that function's docstring. This
-   only ever needs `h.get_mean_field_hamiltonian(...)`'s spinful
-   (J1/J2/J3) branch, never the spinless one `solve_scf()` also
-   supports, since every mode that has this tab always builds a
-   `has_spin=True` Hamiltonian.
+   instead of `T=` (`richer=True`) - see that function's docstring. It
+   emits the same `meanfield.VJinteraction` (Spinful, Nambu) or
+   `meanfield.Vinteraction` (Spinless) call with `check_convergence=False`
+   that the button makes, so the script and the window keep the same
+   unconverged state.
 5. Manual atom removal (the "Modify geometry" tab) is reproduced via
    `codeview.geometry_removal_code(qtwrap, center=...)`, called right after
    the geometry lines and before `h = g.get_hamiltonian(...)` - mirrors
@@ -1415,9 +1417,8 @@ right after it, default `"100"`), is read by
 `common.get_scf_solver_kwargs(h,window,for_vjinteraction)`, called from
 every `solve_scf()` (the shared `common.py` one, and `2d.py`/`3d.py`'s own
 richer copies) right inside the mean-field solve call
-(`h.get_mean_field_hamiltonian(...)`, or `meanfield.VJinteraction(...)`/
-`meanfield.Vinteraction(...)` in the richer copies - see "Calling pyqula"
-above) via `**common.get_scf_solver_kwargs(...)`.
+(`meanfield.VJinteraction(...)`/`meanfield.Vinteraction(...)` - see
+"Calling pyqula" above) via `**common.get_scf_solver_kwargs(...)`.
 Things to know before touching this:
 
 - **`maxiter` is unconditional.** Unlike the solver choice below, `maxiter`

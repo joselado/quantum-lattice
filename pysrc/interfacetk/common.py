@@ -426,19 +426,20 @@ def pyqula_code_scf_block(qtwrap,richer=False):
     2d.py's own richer solve_scf() (richer=True: passes tol=<scf_error>
     instead of T=<smearing_scf>, and has no extra_electron term in its
     filling). Branches on hamiltoniantype.wants_spin(qtwrap) the same way
-    solve_scf() branches on h.has_spin - the emitted
-    h.get_mean_field_hamiltonian(...) call gets J1/J2/J3 for a spinful
-    Hamiltonian (for_vjinteraction=True for the solver-name translation
-    below), and no J1/J2/J3 for a spinless one (the
-    bound method routes the two cases to VJinteraction/Vinteraction
-    respectively, matching solve_scf()'s own branch)."""
+    solve_scf() branches on h.has_spin: meanfield.VJinteraction with
+    J1/J2/J3 for a spinful Hamiltonian (for_vjinteraction=True for the
+    solver-name translation below), meanfield.Vinteraction without them
+    for a spinless one. Like the button it passes check_convergence=False
+    and keeps scf.hamiltonian, since h.get_mean_field_hamiltonian() raises
+    when the loop stops at maxiter, where the window keeps the last
+    iteration and warns."""
     get = qtwrap.get
     getbox = qtwrap.getbox
     has_spin = hamiltoniantype.wants_spin(qtwrap)
     lines = []
     lines.append("")
     lines.append("# --- self-consistent mean field (SCF) ---")
-    lines.append("from pyqula import scftypes")
+    lines.append("from pyqula import meanfield, scftypes")
     lines.append("mf = scftypes.guess(h, mode=%r)" % getbox("scf_initialization"))
     lines.append("filling = %r %% 1." % get("filling_scf"))
     if not richer:
@@ -461,8 +462,11 @@ def pyqula_code_scf_block(qtwrap,richer=False):
         names = _VJINTERACTION_SOLVER_NAMES if has_spin else _VINTERACTION_SOLVER_NAMES
         solver = names.get(getbox("scf_solver"),getbox("scf_solver"))
         kwargs.append("solver=%r" % solver)
-    lines.append("h = h.get_mean_field_hamiltonian(")
+    call = "meanfield.VJinteraction" if has_spin else "meanfield.Vinteraction"
+    lines.append("# keep the last iteration if the loop stops at maxiter, as the window does")
+    lines.append("scf = %s(h, check_convergence=False," % call)
     lines.append("    " + ", ".join(kwargs) + ")")
+    lines.append("h = scf.hamiltonian")
     lines.append("h.save()")
     return lines
 

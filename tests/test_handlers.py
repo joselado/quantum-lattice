@@ -299,3 +299,23 @@ def test_hubbard_u_is_off_for_spinless(monkeypatch):
     activate(modobj)
     assert not modobj.window.U.isHidden()
     assert "U=1.0" in modobj.get_pyqula_code()
+
+
+def test_pyqula_code_keeps_an_unconverged_scf_like_the_window(monkeypatch, tmp_path):
+    # h.get_mean_field_hamiltonian() raises when the loop stops at maxiter,
+    # while Solve SCF keeps the last iteration and warns; the code tab has
+    # to make the button's own call, so the script does not crash where the
+    # window does not
+    modobj = import_mode("0d")
+    _stub_in(modobj, monkeypatch, [])
+    for htype, call in (("Spinless", "meanfield.Vinteraction("),
+                        ("Spinful", "meanfield.VJinteraction(")):
+        set_combo(modobj, "hamiltonian_type", htype)
+        set_field(modobj, "scf_maxite", "1")
+        activate(modobj)
+        modobj.window.do_scf.setChecked(True)
+        code = modobj.get_pyqula_code()
+        assert call in code and "check_convergence=False" in code
+        assert "get_mean_field_hamiltonian" not in code
+        monkeypatch.chdir(tmp_path)
+        exec(compile(code, "<pyqula code>", "exec"), {"__name__": "__gen__"})
