@@ -432,20 +432,10 @@ class Ui_MainWindow(object):
 
         self.gridLayout_5.addWidget(self.energy_embedding_ldos, 0, 1, 1, 1)
 
-        self.label_15 = BodyLabel(self.tab)
-        self.label_15.setObjectName(u"label_15")
-
-        self.gridLayout_5.addWidget(self.label_15, 2, 0, 1, 1)
-
         self.delta_embedding_ldos = LineEdit(self.tab)
         self.delta_embedding_ldos.setObjectName(u"delta_embedding_ldos")
 
         self.gridLayout_5.addWidget(self.delta_embedding_ldos, 1, 1, 1, 1)
-
-        self.nk_scaling_embedding_ldos = LineEdit(self.tab)
-        self.nk_scaling_embedding_ldos.setObjectName(u"nk_scaling_embedding_ldos")
-
-        self.gridLayout_5.addWidget(self.nk_scaling_embedding_ldos, 2, 1, 1, 1)
 
         self.ncells_embedding_ldos = LineEdit(self.tab)
         self.ncells_embedding_ldos.setObjectName(u"ncells_embedding_ldos")
@@ -472,11 +462,6 @@ class Ui_MainWindow(object):
 
         self.gridLayout_27.addWidget(self.label_44, 0, 0, 1, 1)
 
-        self.nk_scaling_embedding_ldos_sweep = LineEdit(self.tab_14)
-        self.nk_scaling_embedding_ldos_sweep.setObjectName(u"nk_scaling_embedding_ldos_sweep")
-
-        self.gridLayout_27.addWidget(self.nk_scaling_embedding_ldos_sweep, 3, 1, 1, 1)
-
         self.show_embedding_ldos_sweep = PushButton(self.tab_14)
         self.show_embedding_ldos_sweep.setObjectName(u"show_embedding_ldos_sweep")
         self.show_embedding_ldos_sweep.setEnabled(True)
@@ -487,11 +472,6 @@ class Ui_MainWindow(object):
         self.energy_window_embedding_ldos_sweep.setObjectName(u"energy_window_embedding_ldos_sweep")
 
         self.gridLayout_27.addWidget(self.energy_window_embedding_ldos_sweep, 0, 1, 1, 1)
-
-        self.label_45 = BodyLabel(self.tab_14)
-        self.label_45.setObjectName(u"label_45")
-
-        self.gridLayout_27.addWidget(self.label_45, 3, 0, 1, 1)
 
         self.label_46 = BodyLabel(self.tab_14)
         self.label_46.setObjectName(u"label_46")
@@ -632,26 +612,16 @@ class Ui_MainWindow(object):
         self.show_embedding_ldos.setText(QCoreApplication.translate("MainWindow", u"Show LDOS", None))
         self.label_14.setText(QCoreApplication.translate("MainWindow", u"Smearing", None))
         self.energy_embedding_ldos.setText(QCoreApplication.translate("MainWindow", u"0.0", None))
-        self.label_15.setText(QCoreApplication.translate("MainWindow", u"k-mesh accuracy", None))
         self.delta_embedding_ldos.setText(QCoreApplication.translate("MainWindow", u"0.01", None))
-#if QT_CONFIG(tooltip)
-        self.nk_scaling_embedding_ldos.setToolTip(QCoreApplication.translate("MainWindow", u"Accuracy in the k-mesh, higher values are more accurate yet more computationally expensive", None))
-#endif // QT_CONFIG(tooltip)
-        self.nk_scaling_embedding_ldos.setText(QCoreApplication.translate("MainWindow", u"1.0", None))
         self.ncells_embedding_ldos.setText(QCoreApplication.translate("MainWindow", u"21", None))
         self.label_17.setText(QCoreApplication.translate("MainWindow", u"Number of unit cells", None))
         self.tabWidget_3.setTabText(self.tabWidget_3.indexOf(self.tab), QCoreApplication.translate("MainWindow", u"Single LDOS", None))
         self.label_44.setText(QCoreApplication.translate("MainWindow", u"Energy window", None))
-#if QT_CONFIG(tooltip)
-        self.nk_scaling_embedding_ldos_sweep.setToolTip(QCoreApplication.translate("MainWindow", u"Number of kpoints used", None))
-#endif // QT_CONFIG(tooltip)
-        self.nk_scaling_embedding_ldos_sweep.setText(QCoreApplication.translate("MainWindow", u"1.0", None))
         self.show_embedding_ldos_sweep.setText(QCoreApplication.translate("MainWindow", u"Show LDOS", None))
 #if QT_CONFIG(tooltip)
         self.energy_window_embedding_ldos_sweep.setToolTip(QCoreApplication.translate("MainWindow", u"Energy window", None))
 #endif // QT_CONFIG(tooltip)
         self.energy_window_embedding_ldos_sweep.setText(QCoreApplication.translate("MainWindow", u"0.5", None))
-        self.label_45.setText(QCoreApplication.translate("MainWindow", u"k-mesh accuracy", None))
         self.label_46.setText(QCoreApplication.translate("MainWindow", u"Number of unit cells", None))
 #if QT_CONFIG(tooltip)
         self.ncells_embedding_ldos_sweep.setToolTip(QCoreApplication.translate("MainWindow", u"Number of replicas of the unit cell to plot", None))

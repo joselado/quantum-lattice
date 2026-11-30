@@ -477,6 +477,9 @@ variation on one of them.
   get the impurity; impurity onsite energy and exchange fields apply only
   there. Uses dedicated embedding-LDOS buttons (single-energy and
   energy-sweep) instead of the standard DOS/bands buttons. No SCF.
+  The host is integrated by decimation for a ribbon and adaptively for a
+  sheet, so there is no k-mesh to converge, and the smearing alone sets the
+  energy resolution.
 
 ### Hybrid systems
 
@@ -484,7 +487,9 @@ variation on one of them.
   independently-parametrized spatial parts (e.g. "Upper"/"Lower"), each with
   its own copy of the usual single-particle terms, interpolated spatially
   across the structure. Useful for e.g. a bilayer where the two layers
-  should have different fields. Has SCF.
+  should have different fields. Has SCF. The hybrid ribbon has no orbital
+  magnetic field, since a field that changes from part to part needs its
+  own gauge.
 
 ### Misc
 

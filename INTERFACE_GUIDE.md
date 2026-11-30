@@ -794,12 +794,11 @@ through a bound method.
 
 ### Per-direction k-point counts, and the accessor a helper reads
 
-(The embedding helpers size their own mesh through `common.get_nk()`, from
-the smearing and a "k-mesh accuracy" factor - a float, and never fewer
-than `MIN_EMBEDDING_NK` = 3 points: 0 points reached pyqula's Dyson solver
-as a ZeroDivisionError, 1 or 2 as a singular matrix on some lattices. A
-singular matrix that still gets through is reported as "raise the k-mesh
-accuracy or the smearing".)
+(The embedding helpers pass no k-mesh at all. pyqula integrates the host
+Green's function adaptively in 2D and by decimation in 1D, and ignores an
+`nk` in that default mode, so the two embedding pages have no "k-mesh
+accuracy" field. A singular Dyson matrix is reported as "raise the
+smearing".)
 
 pyqula's k-meshes (`klist.kmesh(dim,nk)`) have `nk**dim` points, so a
 k-point field is a count *per direction*: 3d's DOS used to default to

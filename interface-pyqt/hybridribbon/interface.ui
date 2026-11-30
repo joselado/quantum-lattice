@@ -215,20 +215,6 @@
                 </property>
                </widget>
               </item>
-              <item row="1" column="1">
-               <widget class="LineEdit" name="peierls_2">
-                <property name="text">
-                 <string>0.0</string>
-                </property>
-               </widget>
-              </item>
-              <item row="1" column="0">
-               <widget class="BodyLabel" name="label_19">
-                <property name="text">
-                 <string>Magnetic field</string>
-                </property>
-               </widget>
-              </item>
              </layout>
             </item>
            </layout>
@@ -369,20 +355,6 @@
                <widget class="BodyLabel" name="label_3">
                 <property name="text">
                  <string>Exchange field</string>
-                </property>
-               </widget>
-              </item>
-              <item row="1" column="0">
-               <widget class="BodyLabel" name="label_14">
-                <property name="text">
-                 <string>Magnetic field</string>
-                </property>
-               </widget>
-              </item>
-              <item row="1" column="1">
-               <widget class="LineEdit" name="peierls">
-                <property name="text">
-                 <string>0.0</string>
                 </property>
                </widget>
               </item>

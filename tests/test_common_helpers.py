@@ -87,7 +87,7 @@ def test_embedding_ldos_runs():
     common.get_embedding_ldos(h, Form(nsuper_impurity="1",
         impurity_potential="1.0", impurity_exchange="0.0,0.0,0.0",
         energy_embedding_ldos="0.0", delta_embedding_ldos="0.5",
-        ncells_embedding_ldos="1", nk_scaling_embedding_ldos="0.05"))
+        ncells_embedding_ldos="1"))
     assert os.path.exists("LDOS.OUT")
 
 
@@ -181,18 +181,17 @@ def test_spin_only_calculations_explain_a_spinless_hamiltonian():
         common.show_exchange(h, Form(magnetization_plot_mode="2D"))
 
 
-def test_embedding_sweep_with_a_fractional_k_scaling():
-    # the sweep's k-mesh scaling used to go through int(), so 0.5 gave a
-    # zero-point mesh and a ZeroDivisionError inside pyqula
+def test_embedding_sweep_runs():
+    # pyqula integrates the host itself (adaptive in 2D), so the sweep
+    # reads no k-mesh field; it used to, and a fractional one crashed
     g = geometry.honeycomb_lattice()
     h = common.build_embedding_hamiltonian(g, Form(exchange="0.0,0.0,0.0",
         lattice="Honeycomb"))
     common.get_embedding_ldos_sweep(h, Form(nsuper_impurity="1",
         impurity_potential="1.0", impurity_exchange="0.0,0.0,0.0",
         energy_window_embedding_ldos_sweep="0.5", num_energies_embedding_ldos_sweep="2",
-        delta_embedding_ldos_sweep="0.5", ncells_embedding_ldos_sweep="1",
-        nk_scaling_embedding_ldos_sweep="0.5"))
-    assert common.get_nk(h, delta=1.0, fac=0.01) == common.MIN_EMBEDDING_NK
+        delta_embedding_ldos_sweep="0.5", ncells_embedding_ldos_sweep="1"))
+    assert os.path.isdir("MULTILDOS")
 
 
 def test_z2_of_a_kagome_metal_says_so():

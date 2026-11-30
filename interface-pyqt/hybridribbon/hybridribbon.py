@@ -44,7 +44,6 @@ latticeterms.connect(qtwrap,lambda: getbox("lattice"),dimensionality=1) # hide h
 # check()/fint() call to actually use it.
 PART_FIELDS = [
   ("fermi","Fermi energy"),
-  ("peierls","Magnetic field"),
   ("exchange","Exchange field"),
   ("rashba","Rashba"),
   ("kanemele","Kane-Mele"),
@@ -105,11 +104,9 @@ def initialize():
   h.shift_fermi(fint("fermi")) # shift fermi energy
   if check("haldane"):  h.add_haldane(fint("haldane")) # intrinsic SOC
   if check("antihaldane"):  h.add_antihaldane(fint("antihaldane"))
-  if check("peierls"):  h.add_peierls(fint("peierls"))
   if hamiltoniantype.wants_nambu(qtwrap):
       h.setup_nambu_spinor() # establish the BdG structure even if swave is left at zero
       if check("swave"):  h.add_swave(fint("swave"))
-#  h.add_peierls(get("peierls")) # shift fermi energy
   return h
 
 

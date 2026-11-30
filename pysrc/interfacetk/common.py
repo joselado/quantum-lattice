@@ -697,28 +697,6 @@ def get_interactive_ldos(h,window):
     execute_script("ql-multildos ")
 
 
-# The fewest k-points get_nk() hands the embedding: coarser meshes land on
-# k-points where pyqula's Dyson solve is singular (1 point on every lattice
-# tried, 2 on Lieb/square; 3 worked on all of them).
-MIN_EMBEDDING_NK = 3
-
-
-def get_nk(h,delta=1e-2,fac=1.0):
-    """Return the number of k-points to be used (by the embedding helpers
-    below, the only callers)"""
-    delta = delta or 1e-3 # avoid a division by zero below
-    n = h.intra.shape[0] # dimension of the Hamiltonian
-    d = h.dimensionality # dimensionality
-    nk = 1./(delta*n) # number of kpoints
-    if d==0: return 0
-    # never below MIN_EMBEDDING_NK: a zero-point mesh (a k-mesh scaling
-    # below 1 went through int()) reached pyqula's Dyson solver as a
-    # ZeroDivisionError, and a one-point mesh as a singular matrix
-    elif d==1: return max(MIN_EMBEDDING_NK,int(nk*fac))
-    elif d==2: return max(MIN_EMBEDDING_NK,int(np.sqrt(nk)*fac))
-    elif d==3: return max(MIN_EMBEDDING_NK,int(nk**(1./3.)*fac))
-
-
 def build_embedding_hamiltonian(g,window):
     """Build the spinful Hamiltonian from geometry g for the embedding
     modes - shared by impurity_embedding/ribbon_embedding, whose
@@ -774,13 +752,14 @@ def get_impurity_matrix(h0,window):
 @contextlib.contextmanager
 def _explain_singular_embedding():
     """pyqula's Dyson solve fails with a bare "Singular matrix" when the
-    k-mesh is too coarse for the host (see MIN_EMBEDDING_NK); say which
-    fields to raise instead."""
+    complex energy sits too close to a pole; say which field to raise
+    instead. pyqula picks the k-integration of the host itself (adaptive in
+    2D, decimation in 1D), so the smearing is the only knob left."""
     try:
         yield
     except np.linalg.LinAlgError as e:
-        raise ValueError("The embedding's Green's function is singular with "
-            "this k-mesh. Raise the k-mesh accuracy or the smearing.") from e
+        raise ValueError("The embedding's Green's function is singular at "
+            "this energy. Raise the smearing.") from e
 
 
 def get_embedding_ldos(h,window):
@@ -793,10 +772,8 @@ def get_embedding_ldos(h,window):
     e = get("energy_embedding_ldos") # energy
     delta = get("delta_embedding_ldos") # energy
     ns = int(get("ncells_embedding_ldos"))
-    nks = get("nk_scaling_embedding_ldos")
-    nk = get_nk(h,delta=delta,fac=20*nks) # number of kpoints
     with _explain_singular_embedding():
-        (x,y,d) = eb.ldos(nsuper=ns,energy=e,delta=delta,nk=nk)
+        (x,y,d) = eb.ldos(nsuper=ns,energy=e,delta=delta)
     np.savetxt("LDOS.OUT",np.array([x,y,d]).T)
     execute_script("ql-ldos --input LDOS.OUT")
 
@@ -813,11 +790,8 @@ def get_embedding_ldos_sweep(h,window):
     es = np.linspace(-ewin,ewin,ne,endpoint=True) # number of energies
     delta = get("delta_embedding_ldos_sweep") # energy
     ns = int(get("ncells_embedding_ldos_sweep"))
-    nks = get("nk_scaling_embedding_ldos_sweep") # a factor: 0.5 is a valid
-                        # value, which int() used to truncate to a 0-point mesh
-    nk = get_nk(h,delta=delta,fac=20*nks) # number of kpoints
     with _explain_singular_embedding():
-        eb.multildos(es=es,delta=delta,nk=nk,nsuper=ns) # compute
+        eb.multildos(es=es,delta=delta,nsuper=ns) # compute
     execute_script("ql-multildos ")
 
 

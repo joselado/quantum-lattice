@@ -157,16 +157,6 @@ class Ui_MainWindow(object):
 
         self.gridLayout_10.addWidget(self.label_40, 8, 0, 1, 1)
 
-        self.peierls_2 = LineEdit(self.tab_11)
-        self.peierls_2.setObjectName(u"peierls_2")
-
-        self.gridLayout_10.addWidget(self.peierls_2, 1, 1, 1, 1)
-
-        self.label_19 = BodyLabel(self.tab_11)
-        self.label_19.setObjectName(u"label_19")
-
-        self.gridLayout_10.addWidget(self.label_19, 1, 0, 1, 1)
-
 
         self.gridLayout_17.addLayout(self.gridLayout_10, 0, 0, 1, 1)
 
@@ -267,16 +257,6 @@ class Ui_MainWindow(object):
         self.label_3.setObjectName(u"label_3")
 
         self.gridLayout.addWidget(self.label_3, 2, 0, 1, 1)
-
-        self.label_14 = BodyLabel(self.tab_8)
-        self.label_14.setObjectName(u"label_14")
-
-        self.gridLayout.addWidget(self.label_14, 1, 0, 1, 1)
-
-        self.peierls = LineEdit(self.tab_8)
-        self.peierls.setObjectName(u"peierls")
-
-        self.gridLayout.addWidget(self.peierls, 1, 1, 1, 1)
 
 
         self.gridLayout_16.addLayout(self.gridLayout, 0, 0, 1, 1)
@@ -903,8 +883,6 @@ class Ui_MainWindow(object):
         self.rashba_2.setText(QCoreApplication.translate("MainWindow", u"0.0", None))
         self.swave_2.setText(QCoreApplication.translate("MainWindow", u"0.0", None))
         self.label_40.setText(QCoreApplication.translate("MainWindow", u"Anti-Haldane", None))
-        self.peierls_2.setText(QCoreApplication.translate("MainWindow", u"0.0", None))
-        self.label_19.setText(QCoreApplication.translate("MainWindow", u"Magnetic field", None))
         self.tabWidget_4.setTabText(self.tabWidget_4.indexOf(self.tab_11), QCoreApplication.translate("MainWindow", u"Lower", None))
         self.mAF.setText(QCoreApplication.translate("MainWindow", u"0.0", None))
         self.label_rashba.setText(QCoreApplication.translate("MainWindow", u"Rashba", None))
@@ -927,8 +905,6 @@ class Ui_MainWindow(object):
         self.label_swave.setText(QCoreApplication.translate("MainWindow", u"swave pairing", None))
         self.swave.setText(QCoreApplication.translate("MainWindow", u"0.0", None))
         self.label_3.setText(QCoreApplication.translate("MainWindow", u"Exchange field", None))
-        self.label_14.setText(QCoreApplication.translate("MainWindow", u"Magnetic field", None))
-        self.peierls.setText(QCoreApplication.translate("MainWindow", u"0.0", None))
         self.tabWidget_4.setTabText(self.tabWidget_4.indexOf(self.tab_8), QCoreApplication.translate("MainWindow", u"Upper", None))
         self.tabWidget_2.setTabText(self.tabWidget_2.indexOf(self.tab_3), QCoreApplication.translate("MainWindow", u"Terms in the Hamiltonian", None))
         self.label_7.setText(QCoreApplication.translate("MainWindow", u"Supercell", None))
