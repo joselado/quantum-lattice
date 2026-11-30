@@ -71,13 +71,13 @@ from a mean-field Hamiltonian, factor of two included.
 """
 
 import numpy as np
-from numba import jit
 
 from .. import algebra
 from .. import gpu
 # the threshold below which a pair of states counts as degenerate, shared
 # with the site-basis kernels so that both routes treat the same pairs
 from .chiAB import DEGENERATE_TOL
+from ..temperaturetk.defaults import mean_field_temperature
 
 
 def _chi_prec(chi_prec):
@@ -157,18 +157,26 @@ def ladder_kernel(pairs, xvals, diag, Wq):
     return K
 
 
-@jit(nopython=True, cache=True)
-def _accumulate(chi0, e1, u1, e2, u2, iP, jP, phase, omegas, delta, f1, f2,
-                fp1):
-    """Add one k-point's contribution to the pair response.
+# entries of the gathered matrix elements M[(n,m),P] held at once by
+# _accumulate, which bounds its memory to about 16 bytes times this
+_CHUNK_ENTRIES = 2**22
 
-    chi0[P,P',w] += sum_{nm} (f_n - f_m) M_P conj(M_P') / (e1_n-e2_m-w+i d)
 
-    with M_P = conj(u1[n,iP]) u2[m,jP] phase_P, iP/jP the spin-orbital
-    indices the pair operator connects, phase_P its Bloch phase, and f1/f2
-    the occupations of the two sets of states. The indices are spin-orbital
-    ones and carry no assumption about a spin quantization axis, which is
-    what lets a non-collinear state through.
+def _chunk_size(npair):
+    """The number of band pairs _accumulate takes at once"""
+    return max(1, _CHUNK_ENTRIES//max(1, npair))
+
+
+def _band_pair_terms(e1, u1, e2, u2, iP, jP, phase, delta, f1, f2, fp1):
+    """Yield (fac, de, M), the band pairs of one k-point that contribute
+    to the pair response, in chunks of at most _chunk_size band pairs.
+
+    For the band pair g=(n,m), M[g,P] = conj(u1[n,iP]) u2[m,jP] phase_P,
+    with iP/jP the spin-orbital indices the pair operator connects and
+    phase_P its Bloch phase, fac = f1_n - f2_m from the occupations of
+    the two sets of states and de = e1_n - e2_m. The indices are
+    spin-orbital ones and carry no assumption about a spin quantization
+    axis, which is what lets a non-collinear state through.
 
     A degenerate pair, |e1_n - e2_m| < chiAB.DEGENERATE_TOL, gets
     f_n - f_m replaced by i*delta*f'(e1_n), fp1 the derivative of the
@@ -178,32 +186,44 @@ def _accumulate(chi0, e1, u1, e2, u2, iP, jP, phase, omegas, delta, f1, f2,
     Pauli term f' at omega=0 and zero for |omega| >> delta. Without it
     this kernel dropped the whole Fermi-surface term at q=0, which the
     site basis keeps: 0.205 on a square-lattice metal at T=0.05 and
-    nk=24, all of its static chi_0 there. For a step occupation fp1 is zero. A pair whose
-    factor is exactly zero is skipped."""
-    npair = iP.shape[0]
-    nb = e1.shape[0]
-    nw = omegas.shape[0]
-    M = np.zeros(npair, dtype=np.complex128)
-    for n in range(nb):
-        fn = f1[n]
-        for m in range(nb):
-            de = e1[n] - e2[m]
-            if np.abs(de) < DEGENERATE_TOL: # degenerate pair
-                fac = 1j*delta*fp1[n]
-                de = 0.
-            else:
-                fac = (fn - f2[m]) + 0j
-            if fac == 0.: continue
-            for P in range(npair):
-                M[P] = np.conj(u1[n, iP[P]])*u2[m, jP[P]]*phase[P]
-            for w in range(nw):
-                den = de - omegas[w] + 1j*delta
-                pref = fac/den
-                for P in range(npair):
-                    if M[P] == 0.: continue
-                    for Pp in range(npair):
-                        chi0[P, Pp, w] += pref*M[P]*np.conj(M[Pp])
-    return chi0
+    nk=24, all of its static chi_0 there. For a step occupation fp1 is
+    zero. A band pair whose factor is exactly zero is dropped, the rule
+    of the device kernel too (pairchijax.band_pair_plan)."""
+    fac, de = pair_factors(e1, e2, f1, f2, fp1, delta)
+    ns, ms = np.nonzero(fac != 0.)
+    fac, de = fac[ns, ms], de[ns, ms]
+    step = _chunk_size(len(iP))
+    u1c = np.conj(u1)
+    for i in range(0, len(ns), step):
+        n, m = ns[i:i+step], ms[i:i+step]
+        M = u1c[n][:, iP]*u2[m][:, jP]*phase[None, :] # (g,P)
+        yield fac[i:i+step], de[i:i+step], M
+
+
+def _accumulate(acc, terms, omegas, delta):
+    """Add the band pairs of terms, a list of (fac, de, M) from
+    _band_pair_terms, to the pair response,
+
+    acc[w,P,P'] += sum_g fac_g M[g,P] conj(M[g,P']) / (de_g - w + i d)
+
+    The frequency is the first index of acc, so that each frequency is
+    one contiguous matrix; pair_chi0 moves it to the last place at the
+    end. The sum over g is one matrix product per frequency,
+    (M^T D_w) conj(M) with D_w the diagonal of fac/(de-w+i*delta), done
+    for a block of frequencies at once, so that a small cell does all its
+    frequencies in one call while a large one stays bounded in memory.
+    The terms may come from several k-points, which is what keeps the
+    calls few on a small cell."""
+    fac = np.concatenate([t[0] for t in terms])
+    de = np.concatenate([t[1] for t in terms])
+    M = np.concatenate([t[2] for t in terms]) # (g,P)
+    npair = max(1, M.shape[1])
+    Mt, Mc = M.T, np.conj(M)
+    nw = max(1, _CHUNK_ENTRIES//(npair*max(len(fac), npair))) # per block
+    for w in range(0, len(omegas), nw):
+        D = fac[None, :]/(de[None, :] - omegas[w:w+nw, None] + 1j*delta)
+        acc[w:w+nw] += (Mt[None, :, :]*D[:, None, :])@Mc
+    return acc
 
 
 def _occupations(e, T):
@@ -217,9 +237,9 @@ def _occupations(e, T):
 def _fermi_derivative(f, T):
     """The derivative of the Fermi function, -f(1-f)/T, from the
     occupations f at temperature T, the f' of the degenerate pairs (see
-    _accumulate). For a step, T=None or T=0, it is zero: the derivative of
-    a step is a delta function at the Fermi energy, which a mesh point
-    never samples."""
+    _band_pair_terms). For a step, T=None or T=0, it is zero: the
+    derivative of a step is a delta function at the Fermi energy, which a
+    mesh point never samples."""
     f = np.asarray(f, dtype=np.float64)
     if T is None or T == 0.: return np.zeros(f.shape)
     return -f*(1. - f)/T
@@ -228,7 +248,7 @@ def _fermi_derivative(f, T):
 def pair_factors(e1, e2, f1, f2, fp1, delta):
     """Return (fac, de), the (nb,nb) occupation factors and energy
     differences of every band pair (n,m), with the degenerate pair rule of
-    _accumulate: |e1_n - e2_m| < chiAB.DEGENERATE_TOL gives
+    _band_pair_terms: |e1_n - e2_m| < chiAB.DEGENERATE_TOL gives
     fac = i*delta*fp1[n] and de = 0, any other pair f1_n - f2_m and
     e1_n - e2_m. The device kernel (pairchijax.band_pair_plan) builds its
     pair list from this."""
@@ -246,9 +266,24 @@ def pair_chi0(h, pairs, q=None, energies=None, delta=1e-2, nk=20, T=None,
               chi_prec=None):
     """Return the non-interacting response in the pair basis, shape
     (npair,npair,nomega), chi0_{P,P'} = <<A_P ; A_P'^dag>>. T is the
-    temperature of the occupations, a step at the Fermi energy by default.
+    temperature of the occupations. T=None is the temperature the
+    mean-field loop of h was converged at, h.temperature, and a step at the
+    Fermi energy for a Hamiltonian that does not come from a loop
+    (temperaturetk.defaults.mean_field_temperature).
 
-    Whether the Lindhard contraction runs on the CPU (numba, _accumulate)
+    This is the one exception to the rule T=None is T=delta of the
+    responses with a broadening (temperaturetk/defaults.py, which chiAB_q
+    follows). Every caller here builds the ladder 1 + K chi0 on a converged
+    mean field, and its Goldstone zero is exact only when chi0 has the
+    occupations the mean field was converged with. Measured on the ferromagnetic V1 chain metal of
+    tests/chi/test_pair_basis_rpa.py (nk=200, h.temperature=1e-7): the
+    smallest eigenvalue of 1 + K chi0 at q=0 and w=0 is 4.6e-3 at
+    delta=1e-3 with the step, proportional to delta, and 0.044 at T=1e-3,
+    the same at every delta. The price is that a step has f'=0, so in a
+    metal at q=0 it has no Pauli term from the degenerate pairs, while
+    chiAB_q at T=None has it; pass the same explicit T to both to compare.
+
+    Whether the Lindhard contraction runs on the CPU (numpy, _accumulate)
     or on the GPU (jax, chitk/pairchijax.py) is the package-wide switch of
     pyqula.gpu. chi_prec is the precision of that contraction, "single" or
     "double"; it defaults to "single" under pyqula.gpu.set_gpu(True), where
@@ -257,6 +292,7 @@ def pair_chi0(h, pairs, q=None, energies=None, delta=1e-2, nk=20, T=None,
     eigendecompositions and the occupations stay in double either way, and
     the result is complex128 either way."""
     chi_prec = _chi_prec(chi_prec)
+    T = mean_field_temperature(h, T, None) # before the copies below
     if energies is None: energies = np.linspace(-1., 1., 100)
     energies = np.array(energies, dtype=np.float64)
     if q is None: q = [0., 0., 0.]
@@ -287,8 +323,9 @@ def pair_chi0(h, pairs, q=None, energies=None, delta=1e-2, nk=20, T=None,
     # the accumulator of the CPU path, allocated after the branch above
     # because it is the largest array here (npair^2 x nomega) and the
     # device path has no use for it
-    chi0 = np.zeros((len(pairs), len(pairs), len(energies)),
-                    dtype=np.complex128)
+    acc = np.zeros((len(energies), len(pairs), len(pairs)),
+                   dtype=np.complex128) # (w,P,P'), see _accumulate
+    terms, size = [], 0 # band pairs gathered, from one or more k-points
     for k in ks:
         k = np.array(k, dtype=np.float64)
         e1, w1 = algebra.eigh(hk(k))
@@ -300,9 +337,18 @@ def pair_chi0(h, pairs, q=None, energies=None, delta=1e-2, nk=20, T=None,
         phase = np.array([g.bloch_phase(d, k + q) for d in ds],
                          dtype=np.complex128)
         f1 = _occupations(e1, T)
-        _accumulate(chi0, e1, u1, e2, u2, iP, jP, phase, energies, delta,
-                    f1, _occupations(e2, T), _fermi_derivative(f1, T))
-    return chi0/len(ks)
+        for t in _band_pair_terms(e1, u1, e2, u2, iP, jP, phase, delta, f1,
+                                  _occupations(e2, T),
+                                  _fermi_derivative(f1, T)):
+            terms.append(t)
+            size += len(t[0])
+            if size >= _chunk_size(len(pairs)): # enough for one call
+                _accumulate(acc, terms, energies, delta)
+                terms, size = [], 0
+    if terms: _accumulate(acc, terms, energies, delta)
+    # back to the (P,P',w) order of the return value
+    acc /= len(ks) # in place, the accumulator is the largest array here
+    return np.ascontiguousarray(acc.transpose(1, 2, 0))
 
 
 def _setup(h, W=None, q=None):
@@ -442,7 +488,8 @@ def pair_rpa_kernel(h, W=None, q=None, energies=None, delta=1e-2, nk=20,
     """Return (energies,kernels): the ladder kernel 1 + K chi0 in the pair
     basis, one matrix per frequency. Its zeros are the collective modes --
     the magnons -- exactly as chitk.rpa's 1 - V chi is for the site
-    basis."""
+    basis. T is the temperature of the occupations, by default that of the
+    mean-field loop of h (see pair_chi0)."""
     if energies is None: energies = np.linspace(-1., 1., 100)
     energies = np.array(energies, dtype=np.float64)
     pairs, xvals, diag, K = _setup(h, W=W, q=q)
@@ -469,7 +516,8 @@ def pair_chi_rpa(h, W=None, q=None, energies=None, delta=1e-2, nk=20,
 
     component, if given as a pair of indices (a,b), returns only that spin
     block instead of the full tensor. T is the temperature of the
-    occupations, a step at the Fermi energy by default. ops and opsB are
+    occupations, by default that of the mean-field loop of h (see pair_chi0
+    for why). ops and opsB are
     lists of 2x2 matrices acting on the spin of one site, the operators A
     and B of the contraction (opsB defaults to ops, and ops to the three
     spin operators), which is how chitk.spinchi gets the S+/S- ladder
@@ -597,6 +645,9 @@ def pair_rpa_poles(h, W=None, q=None, energies=None, delta=1e-2, nk=20,
     chitk.rpa.rpa_kernel_poles, and the same warning about judging a mode
     by the MAGNITUDE of that imaginary part rather than its sign.
 
+    T is the temperature of the occupations, by default that of the
+    mean-field loop of h (see pair_chi0).
+
     channel selects the pairs, see _channel_pairs. By default ("auto") a
     state that conserves Sz keeps only the spin-flip pairs, so the poles
     are the magnons of bsetk.spinflip.magnon_energies; the pair basis
@@ -635,7 +686,7 @@ def pair_rpa_poles(h, W=None, q=None, energies=None, delta=1e-2, nk=20,
     return _zero_crossings(es, eigs)
 
 
-def magnon_bands_pair(h, qpath=None, nq=None, **kwargs):
+def magnon_bands_pair(h, qpath=None, nq=None, write=None, **kwargs):
     """Return the magnon bands from the pair-basis ladder, scanned along a
     q-path: the third route to the same physics.
 
@@ -656,7 +707,7 @@ def magnon_bands_pair(h, qpath=None, nq=None, **kwargs):
     abs(gammas), not by its sign."""
     from .spinchi import _map_over_q
     from ..klist import get_qpath
-    qpath = get_qpath(h.geometry, qpath, nq)
+    qpath = get_qpath(h.geometry, qpath, nq, write=write)
     def f(q): return pair_rpa_poles(h, q=q, **kwargs)
     # serially under pyqula.gpu.set_gpu(True): with a single device,
     # pcall's worker processes are contention rather than parallelism

@@ -1,5 +1,9 @@
 from __future__ import print_function,division
 from . import filewrite
+from . import keywords
+
+# the formalisms of kdos_bands, selected by mode=
+_KDOS_MODES = ("ED","green","KPM")
 import numpy as np
 from . import green
 from . import dos
@@ -28,10 +32,12 @@ def write_kdos(k=0.,es=[],ds=[],new=True):
 
 
 
+@keywords.renamed_keywords(info='verbose')
 def kdos1d_sites(h,sites=[0],scale=10.,nk=100,npol=100,kshift=0.,
-                  ewindow=None,info=False,write=None):
+                  ewindow=None,verbose=False,write=None):
   """ Calculate kresolved density of states of
   a 1d system for a certain orbitals"""
+  info = verbose # print the progress
   write = filewrite.resolve(write,True) # the call, else the global switch
   if h.dimensionality!=1: # only for 1d
     raise ValueError("kdos1d_sites is only implemented for 1d Hamiltonians")
@@ -186,6 +192,7 @@ def write_surface_3d(h,energies=None,klist=None,delta=0.01):
 
 
 
+@keywords.renamed_keywords(use_kpm=keywords.use_kpm_alias)
 def kdos_bands(h,use_kpm=False,kpath=None,scale=10.0,frand=None,
                  P = None,
                  ewindow=4.0,delta=0.01,ntries=10,nk=100,
@@ -223,6 +230,7 @@ def kdos_bands(h,use_kpm=False,kpath=None,scale=10.0,frand=None,
     write=False returns the three columns (position along the path,
     energy, kdos) without writing KDOS_BANDS.OUT, or the k-path files
     BANDLINES.OUT and KPOINTS_BANDS.OUT, to the working directory."""
+    mode = keywords.canonical(mode,_KDOS_MODES) # any case
     write = filewrite.resolve(write,True) # the call, else the global switch
     if h.non_hermitian: # two spectral functions, and no Chebyshev one
         if mode=="KPM" or use_kpm:
@@ -239,7 +247,7 @@ def kdos_bands(h,use_kpm=False,kpath=None,scale=10.0,frand=None,
     if use_kpm: mode ="KPM" # conventional method
     if frand is not None and mode!="KPM": # nothing to do with it here
         raise ValueError("frand is the KPM random-vector generator, and is "
-                "only used by mode='KPM'; pass use_kpm=True or mode='KPM' "
+                "only used by mode='KPM'; pass mode='KPM' "
                 "to have it honoured (this call asked for mode='"+str(mode)
                 +"', which diagonalizes instead of sampling)")
     # normalize the kpath up front: the ED branch below needs the actual
@@ -495,11 +503,13 @@ def interface(h1,h2,energies=np.linspace(-1.,1.,100),operator=None,
 
 
 
+@keywords.renamed_keywords(info='verbose')
 def surface_kdos(h1,energies=np.linspace(-1.,1.,100),operator=None,
                     delta=0.01,kpath=None,hs=None,nsuper=None,
-                    info = False,
+                    verbose=False,
                     write=None,nk=None,**kwargs):
     """Get the surface DOS of an interface"""
+    info = verbose # print the progress
     write = filewrite.resolve(write,True) # the call, else the global switch
     if nk is None: nk = len(energies)
     h1 = h1.get_supercell(nsuper)

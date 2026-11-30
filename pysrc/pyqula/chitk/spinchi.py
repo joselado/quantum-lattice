@@ -1,5 +1,6 @@
 import numpy as np
 from .. import gpu
+from ..temperaturetk.defaults import kubo_temperature, mean_field_temperature
 from .rpa import chi_AB_RPA
 from .rpa import chi_ops_RPA
 
@@ -67,6 +68,25 @@ def _use_pair_basis(H):
     return len(_interaction_matrices(H))>0 and not _is_site_local(H)
 
 
+def _site_route_kwargs(H,kwargs):
+    """The keyword arguments of the site-basis RPA of H, with T=None read
+    as the temperature of the mean-field loop of H (h.temperature,
+    temperaturetk.defaults.mean_field_temperature), as on the pair basis.
+    Without a loop T stays None, which chitk.chiAB.chiAB_q reads as
+    T=delta. The Goldstone zero of 1 - U chi0 at q=0 is exact only with
+    the occupations the loop was converged with: on a ferromagnetic
+    square-lattice Hubbard metal (U=8, filling 0.2, nk=30, loop at T=1e-7)
+    its residual is 3.3 delta at the temperature of the loop, and stays at
+    5.9e-2 at T=delta for delta = 1e-3 and 1e-4, the change of the moment
+    between the two occupations. A Hamiltonian marked H.site_spin_vertex=True (the
+    bond-only spinon saddle, see _use_pair_basis) keeps T=delta: its loop
+    has no magnetic channel, so no Goldstone zero ties the bubble to it."""
+    if getattr(H,"site_spin_vertex",False): return kwargs
+    T = mean_field_temperature(H,kwargs.get("T",None),None)
+    if T is None: return kwargs # chiAB_q reads it as T=delta
+    return dict(kwargs,T=T)
+
+
 _PAIR_ROUTE_KWARGS = ("energies","delta","nk","T","q","imode","ij_mode",
                       "chi_prec","integration")
 
@@ -74,7 +94,9 @@ _PAIR_ROUTE_KWARGS = ("energies","delta","nk","T","q","imode","ij_mode",
 def _pair_route_kwargs(H,kwargs,also=()):
     """Translate the keyword arguments of the site-basis response into the
     pair-basis ones, keeping the site-basis defaults (chitk.chiAB.chiAB_q:
-    energies from -3 to 3, delta=0.1, nk=60, a temperature equal to delta)
+    energies from -3 to 3, delta=0.1, nk=60), except the temperature,
+    which is that of the mean-field loop of H when there is one (h.temperature,
+    temperaturetk.defaults.mean_field_temperature) and delta otherwise
     so that the same call means the same response on either route. also
     names the keywords the caller takes itself (channel, for the pole
     search of magnon_bands), which are accepted and listed but not
@@ -106,7 +128,10 @@ def _pair_route_kwargs(H,kwargs,also=()):
     T = kwargs.get("T",None)
     return dict(energies=kwargs.get("energies",np.linspace(-3.0,3.0,100)),
                 delta=delta,nk=kwargs.get("nk",60),
-                T=delta if T is None else T,
+                # the temperature of the loop when H is a converged mean
+                # field, so the Goldstone zero of the ladder is exact;
+                # T=delta, as the site basis, otherwise
+                T=mean_field_temperature(H,T,kubo_temperature(None,delta)),
                 # unset means the fast option of whichever backend
                 # pyqula.gpu selects, as on the site-basis route
                 chi_prec=kwargs.get("chi_prec",None))
@@ -199,8 +224,16 @@ def spinchi_ladder(H,v=[0.,0.,1.],RPA=True,**kwargs):
                 "implemented in the Nambu basis")
     sx = H.get_operator("sx") # spin operator, eigen +-1
     sy = H.get_operator("sy") # spin operator, eigen +-1
-    sz = H.get_operator("sz") # spin operator, eigen +-1
-    v = np.array(v) # convert to array
+    # the ladder operators, and the transverse vertex of the RPA, are those
+    # of the z axis. v used to be taken and ignored, so v=[1,0,0] gave the
+    # response about z without a word
+    v = np.array(v,dtype=float) # convert to array
+    nv = np.sqrt(v.dot(v))
+    if nv==0. or np.max(np.abs(v/nv - np.array([0.,0.,1.])))>1e-10:
+        raise ValueError("spinchi_ladder gives the S+ S- response about "
+            "the z axis only, and got v="+str(list(v))+"; rotate the spin "
+            "of the Hamiltonian so that the axis is z, or use "
+            "get_spinchi_full for every spin component")
     # this is not finished yet
     sp = (sx + 1j*sy)/2. # ladder operator
     sm = (sx - 1j*sy)/2. # ladder operator
@@ -209,8 +242,8 @@ def spinchi_ladder(H,v=[0.,0.,1.],RPA=True,**kwargs):
         return _pair_route_response(H,[spin_p],[spin_p.T],**kwargs)
     if RPA: # RPA mode
         U = _transverse_spin_K(H) # per-channel vertex, if the SCF kept one
-        if U is not None:
-            return chi_AB_RPA(H,A=sp,B=sm,V=U,**kwargs)
+        if U is not None: # dressed at the T of the mean-field loop
+            return chi_AB_RPA(H,A=sp,B=sm,V=U,**_site_route_kwargs(H,kwargs))
         _require_onsite_only_V(H) # raises for non-onsite H.V, see docstring
         U = H.V # get the interaction
         if U is not None: # finite interaction
@@ -223,6 +256,9 @@ def spinchi_ladder(H,v=[0.,0.,1.],RPA=True,**kwargs):
             # transforming a single q-summed matrix.
             U = {d: V2K_matrix(m) for d,m in U.items()}
     else: U = None # no RPA
+    # the dressed response takes the T of the mean-field loop, the bare
+    # one keeps T=delta
+    if U is not None: kwargs = _site_route_kwargs(H,kwargs)
     return chi_AB_RPA(H,A=sp,B=sm,V=U,**kwargs) # RPA interacting response
 
 
@@ -474,7 +510,10 @@ def spinchi_full(H,RPA=True,**kwargs):
         return _pair_route_response(H,_SPIN_OPS,_SPIN_OPS,**kwargs)
     Ss = _full_spin_operators(H)
     U = _full_spin_U(H) if RPA else None
-    return chi_ops_RPA(H,ops=Ss,V=U,**kwargs) # non-interacting response
+    # the dressed response takes the T of the mean-field loop, the bare
+    # one keeps T=delta
+    if U is not None: kwargs = _site_route_kwargs(H,kwargs)
+    return chi_ops_RPA(H,ops=Ss,V=U,**kwargs)
 
 
 def _map_over_q(f,qpath,**kwargs):
@@ -492,7 +531,7 @@ def _map_over_q(f,qpath,**kwargs):
     return parallel.pcall(f,qpath) # CPU path, as before
 
 
-def magnon_bands(H,qpath=None,nq=None,**kwargs):
+def magnon_bands(H,qpath=None,nq=None,write=None,**kwargs):
     """Return the magnon bands: the poles of the full spin RPA kernel
     (the same Sx,Sy,Sz channel used by spinchi_full/get_iets_ldos), scanned
     along a q-path. This is the collective-mode dispersion of the spin
@@ -527,18 +566,19 @@ def magnon_bands(H,qpath=None,nq=None,**kwargs):
         # passed here and not returned by _pair_route_kwargs, which the
         # response functions share
         kw = _pair_route_kwargs(H,kwargs,also=("channel",))
-        return magnon_bands_pair(H,qpath=qpath,nq=nq,
+        return magnon_bands_pair(H,qpath=qpath,nq=nq,write=write,
                                  channel=kwargs.get("channel","auto"),**kw)
     Ss = _full_spin_operators(H)
     U = _full_spin_U(H)
     if U is None: raise ValueError("Hamiltonian has no mean-field "
             "interaction (H.V); set one first, e.g. via "
             "get_mean_field_hamiltonian")
+    kwargs = _site_route_kwargs(H,kwargs) # T of the mean-field loop
     # the operator/projector tensor is q-independent: build it once and
     # reuse it at every q-point instead of rebuilding it from Ss each time
     pAs,pBs = build_ops_projectors(H,Ss)
     from ..klist import get_qpath
-    qpath = get_qpath(H.geometry,qpath,nq) # generate the q-path
+    qpath = get_qpath(H.geometry,qpath,nq,write=write) # the q-path
     def f(q):
         return rpa_kernel_poles_ops(H,V=U,pAs=pAs,pBs=pBs,q=q,**kwargs)
     outs = _map_over_q(f,qpath,**kwargs) # compute the poles at every q
@@ -580,14 +620,14 @@ def get_iets_ldos(H,nk=1,delta=1e-2,e=0.,**kwargs):
 
 def get_qdos_iets(H,energies=np.linspace(0.,1.,100),
                   qpath=None,nq=None,
-                  nk=10,delta=1e-2,**kwargs):
+                  nk=10,delta=1e-2,write=None,**kwargs):
     """Return the momentum-resolved spin respose function"""
     def f(q):
         return H.get_spinchi_full(q=q,nk=nk,energies=energies,
                                 delta=delta,**kwargs)
     #out = parallel.pcall_deep(f,qs,cores=1) # compute all
     from ..klist import get_qpath
-    qpath = get_qpath(H.geometry,qpath,nq) # generate the q-path
+    qpath = get_qpath(H.geometry,qpath,nq,write=write) # the q-path
 #    out = [f(q) for q in qpath] # compute all
     out = _map_over_q(f,qpath,**kwargs) # compute all
     qout = [] # empty list

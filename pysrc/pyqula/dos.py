@@ -1,4 +1,5 @@
 from __future__ import print_function
+from . import keywords
 from . import filewrite
 import numpy as np
 import scipy.linalg as lg
@@ -109,8 +110,10 @@ def write_dos(es,ds,output_file="DOS.OUT"):
 
 
 
-def dos1d_sites(h,sites=[0],scale=10.,nk=100,npol=100,info=False,ewindow=None,write=None):
+@keywords.renamed_keywords(info='verbose')
+def dos1d_sites(h,sites=[0],scale=10.,nk=100,npol=100,verbose=False,ewindow=None,write=None):
   """ Calculate density of states of a 1d system for a certain orbitals"""
+  info = verbose # print the progress
   write = filewrite.resolve(write,True) # the call, else the global switch
   if h.dimensionality!=1: # only for 1d
     raise ValueError("dos1d_sites is only for 1d Hamiltonians")
@@ -142,14 +145,14 @@ def calculate_dos_hkgen(hkgen,ks,ndos=100,delta=None,
           print("Hamiltonian is sparse, selecting sparse mode in DOS")
           is_sparse = True
   es = np.zeros((len(ks),hkgen(ks[0]).shape[0])) # empty list
-  tr = timing.Testimator("DOS",maxite=len(ks))
+  tr = timing.Testimator("DOS",maxiter=len(ks))
   if delta is None: delta = 5./len(ks) # automatic delta
   from . import parallel
   if is_sparse: # sparse Hamiltonian, per-k ARPACK call (not numba-batchable)
     def fun(k): # function to execute
       if parallel.cores==1: tr.iterate() # print the info
       hk = hkgen(k) # Hamiltonian
-      return algebra.smalleig(hk,numw=numw,tol=delta/1e3) # eigenvalues
+      return algebra.smalleig(hk,numw=numw) # eigenvalues
     out = parallel.pcall(fun,ks) # launch all the processes
     es = [] # empty list
     for o in out:
@@ -193,6 +196,7 @@ def dos_kmesh(h,nk=100,delta=None,random=False,ks=None,
     take an operator= with a matrix, whose expectation value weights each
     state; ks and random are for "grid" only."""
     write = filewrite.resolve(write,True) # the call, else the global switch
+    integration = keywords.canonical(integration,_integrations) # any case
     if integration not in _integrations:
         raise ValueError("unknown integration '"+str(integration)+"' for "
                 "the DOS; it must be one of "+str(get_integration_names()))
@@ -270,9 +274,11 @@ def dos3d(h,scale=10.,nk=20,delta=None,ndos=100,
 
 
 
-def dos2d_ewindow(h,energies=np.linspace(-1.,1.,30),delta=None,info=False,
+@keywords.renamed_keywords(info='verbose')
+def dos2d_ewindow(h,energies=np.linspace(-1.,1.,30),delta=None,verbose=False,
                     use_green=True,nk=300,mode="adaptive",write=None):
   """Calculate the density of states in certain eenrgy window"""
+  info = verbose # print the progress
   write = filewrite.resolve(write,True) # the call, else the global switch
   ys = [] # density of states
   if delta is None: # pick a good delta value
@@ -290,8 +296,10 @@ def dos2d_ewindow(h,energies=np.linspace(-1.,1.,30),delta=None,info=False,
     if write: write_dos(energies,ys) # write in file
     return np.array(energies),np.array(ys)
   else: # do not use green function
-    kxs = np.linspace(0.,1.,nk)
-    kys = np.linspace(0.,1.,nk)
+    # a periodic mesh: with the endpoint, k=0 and k=1 (the same point)
+    # were both counted, an O(1/nk) bias in the zone average
+    kxs = np.linspace(0.,1.,nk,endpoint=False)
+    kys = np.linspace(0.,1.,nk,endpoint=False)
     hkgen= h.get_hk_gen() # get hamiltonian generator
     weight = 1./(nk*nk)
     from .htk.eigenvectors import peigvalsh_bloch
@@ -309,9 +317,11 @@ def dos2d_ewindow(h,energies=np.linspace(-1.,1.,30),delta=None,info=False,
 
 
 
-def dos1d_ewindow(h,energies=np.linspace(-1.,1.,30),delta=None,info=False,
+@keywords.renamed_keywords(info='verbose')
+def dos1d_ewindow(h,energies=np.linspace(-1.,1.,30),delta=None,verbose=False,
                     use_green=True,nk=300,mode="adaptive",write=None):
   """Calculate the density of states in certain energy window"""
+  info = verbose # print the progress
   write = filewrite.resolve(write,True) # the call, else the global switch
   ys = [] # density of states
   if delta is None: # pick a good delta value
@@ -327,7 +337,7 @@ def dos1d_ewindow(h,energies=np.linspace(-1.,1.,30),delta=None,info=False,
     if write: write_dos(energies,ys) # write in file
     return np.array(energies),np.array(ys)
   else: # do not use green function
-    kxs = np.linspace(0.,1.,nk)
+    kxs = np.linspace(0.,1.,nk,endpoint=False) # periodic, k=1 is k=0
     hkgen= h.get_hk_gen() # get hamiltonian generator
     weight = 1./(nk)
     from .htk.eigenvectors import peigvalsh_bloch
@@ -349,15 +359,17 @@ def dos1d_ewindow(h,energies=np.linspace(-1.,1.,30),delta=None,info=False,
 
 
 
-def dos_ewindow(h,energies=np.linspace(-1.,1.,30),delta=None,info=False,
+@keywords.renamed_keywords(info='verbose')
+def dos_ewindow(h,energies=np.linspace(-1.,1.,30),delta=None,verbose=False,
                     use_green=True,nk=300,write=None):
   """ Calculate density of states in an energy window"""
+  info = verbose # print the progress
   write = filewrite.resolve(write,True) # the call, else the global switch
   if h.dimensionality==2: # two dimensional
-    return dos2d_ewindow(h,energies=energies,delta=delta,info=info,
+    return dos2d_ewindow(h,energies=energies,delta=delta,verbose=info,
                     use_green=use_green,nk=nk,write=write)
   elif h.dimensionality==1: # one dimensional
-    return dos1d_ewindow(h,energies=energies,delta=delta,info=info,
+    return dos1d_ewindow(h,energies=energies,delta=delta,verbose=info,
                     use_green=use_green,nk=nk,write=write)
   else:
     raise NotImplementedError("the energy-window DOS is only implemented for "
@@ -373,7 +385,9 @@ def convolve(x,y,delta=None):
   if delta is None: return y # do nothing
   delta = np.abs(delta) # absolute value
   xnew = np.linspace(-1.,1.,len(y)) # array
-  d2 = delta/(np.max(x) - np.min(x)) # effective broadening
+  # xnew spans 2 where x spans max(x)-min(x), so delta is rescaled by the
+  # ratio of the two spans
+  d2 = 2.*delta/(np.max(x) - np.min(x)) # effective broadening
   fconv = d2/(xnew**2 + d2**2) # convolving function
   yout = np.convolve(y,fconv,mode="same") # same size
   # ensure the normaliation is the same
@@ -385,9 +399,10 @@ def convolve(x,y,delta=None):
 
 
 
+@keywords.renamed_keywords(info='verbose')
 def dos_kpm(h,scale=10.0,ewindow=4.0,ne=10000,
         delta=0.01,nk=100,operator=None,
-        random=True,energies=None,info=False,write=None,
+        random=True,energies=None,verbose=False,write=None,
         **kwargs):
   """Density of states from a stochastic Chebyshev expansion, averaged
   over an nk k-mesh (random k-points if random=True), optionally projected
@@ -405,6 +420,7 @@ def dos_kpm(h,scale=10.0,ewindow=4.0,ne=10000,
   asked. Without them the DOS is returned on ne points over ewindow.
   scale: the whole spectrum must lie inside [-scale,scale]; it is raised to
   twice the largest energy asked for when it is smaller"""
+  info = verbose # print the progress
   write = filewrite.resolve(write,True) # the call, else the global switch
   if "npol" in kwargs: # it would reach kpm.pdos a second time
       raise TypeError("get_dos(mode=\"KPM\") sets the number of polynomials "
@@ -419,7 +435,6 @@ def dos_kpm(h,scale=10.0,ewindow=4.0,ne=10000,
   hkgen = h.get_hk_gen() # get generator
   ks = kmesh(h.dimensionality,nk=nk) # klist
   if random: ks = [np.random.random(3) for k in ks]
-  ytot = np.zeros(ne) # initialize
   from .kpmtk.kernels import jackson_npol
   npol = int(jackson_npol(scale,delta)) # number of polynomials
   # dos_kpm's stochastic trace estimator (kpm.pdos) draws random vectors
@@ -447,31 +462,30 @@ def dos_kpm(h,scale=10.0,ewindow=4.0,ne=10000,
   # via sparse.bmat) as well as a dense ndarray -- .diagonal().sum() works
   # for both, unlike np.trace which chokes on sparse input
   norm_dim = h.intra.shape[0] if op is None else np.real(op.diagonal().sum())
+  kernel = kwargs.pop("kernel","jackson") # damping, used by the profile
+  # the density is linear in the Chebyshev moments, so the moments are
+  # averaged over k and a single profile is built from them
   def f(k):
     if info: print("Doing",k)
     hk = hkgen(k) # get Hamiltonian
-    (x,y) = kpm.pdos(hk,scale=scale,npol=npol,ne=ne,operator=None,
-                   P = op,x=energies,
-                   ewindow=ewindow,**kwargs) # compute
-    return (x,y)
+    return kpm.pdos_moments(hk,scale=scale,npol=npol,P=op,**kwargs)
   from . import parallel
   numk = len(ks)
   if parallel.cores==1:
-    if info: tr = timing.Testimator("DOS",maxite=numk) # generate object
+    if info: tr = timing.Testimator("DOS",maxiter=numk) # generate object
+    mus = 0.
     for ik in range(len(ks)): # loop over kpoints
       if info: tr.iterate()
-      k = ks[ik]
-      (x,y) = f(k) # compute
-      ytot += y # add contribution
-    ytot /= numk # normalize (numk = len(ks), not nk -- for 2D/3D
+      mus = mus + f(ks[ik]) # add contribution
+    mus = mus/numk # normalize (numk = len(ks), not nk -- for 2D/3D
     # lattices numk = nk**(dimensionality), so normalizing by nk alone
     # under-divides by a factor of nk per extra dimension)
   else: # parallel calculation
-    out = parallel.pcall(f,ks) # compute all
-    ytot = np.mean([out[i][1] for i in range(numk)],axis=0) # average DOS
-    x = out[0][0] # energies
-  # with energies given, x is already those energies: pdos evaluates the
-  # series there. It used to return ne=len(energies) points spread over
+    mus = np.mean(parallel.pcall(f,ks),axis=0) # average moments
+  (x,ytot) = kpm.moments_to_dos(mus,scale=scale,ne=ne,ewindow=ewindow,
+          kernel=kernel,x=energies)
+  # with energies given, x is already those energies: moments_to_dos
+  # evaluates the series there. It used to return ne=len(energies) points spread over
   # max|E| and interpolate from them, so one energy gave exactly zero and a
   # few energies gave a DOS several times too small
   ytot = ytot*norm_dim # by the (projected) dimension
@@ -490,6 +504,7 @@ def get_dos(self,**kwargs):
 
 
 
+@keywords.renamed_keywords(use_kpm=keywords.use_kpm_alias)
 def get_dos_general(h,energies=np.linspace(-4.0,4.0,400),
             use_kpm=False,mode="ED",write=None,**kwargs):
   """Calculate the density of states.
@@ -508,6 +523,7 @@ def get_dos_general(h,energies=np.linspace(-4.0,4.0,400),
   # to dos_kpm with a window built from min(energies) twice and without
   # the energies, and so returned the DOS on a grid of its own
   if use_kpm: mode = "KPM"
+  mode = keywords.canonical(mode,_dos_modes) # any case
   if mode not in _dos_modes:
     raise ValueError("unknown mode "+str(mode)+"; the DOS accepts "
             +str(get_dos_modes()))
@@ -567,7 +583,11 @@ def autodos(h,auto=True,write=None,**kwargs):
 
 def bulkandsurface(h1,energies=np.linspace(-1.,1.,100),operator=None,
                     delta=0.01,hs=None,nk=30,write=None):
-  """Compute the DOS of the bulk and the surface"""
+  """DOS of the bulk and of the surface, averaged over nk random k-points.
+  Returns (energies, bulk DOS, surface DOS), in the same order as the
+  columns of DOS_BULK_SURFACE.OUT. operator is None for the trace of the
+  Green's function, a matrix A for -Im Tr(G A), or a callable
+  operator(g,k=k) returning the value for the Green's function g"""
   write = filewrite.resolve(write,True) # the call, else the global switch
   tr = timing.Testimator("KDOS") # generate object
   ik = 0
@@ -580,20 +600,20 @@ def bulkandsurface(h1,energies=np.linspace(-1.,1.,100),operator=None,
     outs = green.surface_multienergy(h1,k=k,energies=energies,delta=delta,hs=hs)
     ie = 0
     for (energy,out) in zip(energies,outs): # loop over energies
-      # compute dos
-      ig = 0
-      for g in out: # loop
-        if operator is None: d = -np.trace(g).imag # only the trace 
+      # surface_multienergy gives the surface Green's function first
+      (gsurf,gbulk) = out
+      for (ig,g) in enumerate([gbulk,gsurf]): # bulk first, then surface
+        if operator is None: d = -np.trace(g).imag # only the trace
         elif callable(operator): d = operator(g,k=k) # call the operator
-        else:  d = -np.trace(g*operator).imag # assume it is a matrix
+        else: d = -np.trace(g@operator).imag # a matrix, -Im Tr(G A)
         dosout[ig,ie] += d # store
-        ig += 1 # increase site
       ie += 1 # increase energy
   # write in file
   dosout/=nk # normalize
+  (dosbulk,dossurf) = dosout
   if write:
-    np.savetxt("DOS_BULK_SURFACE.OUT",np.array([energies,dosout[0],dosout[1]]).T)
-  return energies,dosout[0],dosout[1]
+    np.savetxt("DOS_BULK_SURFACE.OUT",np.array([energies,dosbulk,dossurf]).T)
+  return energies,dosbulk,dossurf
 
 
 
@@ -607,7 +627,7 @@ def surface2bulk(h,n=50,nk=3000,delta=1e-3,e=0.0,**kwargs):
                 delta=delta,**kwargs)
         out = green.green_surface_cells(sf,hop,ons,delta=delta,e=e,n=n)
         return np.array([-algebra.trace(o).imag for o in out]) # DOS
-      ks = np.linspace(0.,1.,nk) # loop
+      ks = np.linspace(0.,1.,nk,endpoint=False) # periodic, k=1 is k=0
       out = np.mean([f(k) for k in ks],axis=0)
     else:
       raise NotImplementedError("surface2bulk is only implemented for 2d "

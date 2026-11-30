@@ -1,8 +1,13 @@
 # library to deal with the spectral properties of the hamiltonian
 from . import filewrite
+from . import keywords
+
+# the k-sampling of total_energy, selected by mode=
+_TOTAL_ENERGY_MODES = ("mesh","random","integrate")
 import numpy as np
 import scipy.linalg as lg
 import scipy.sparse.linalg as slg
+from scipy.sparse import csr_matrix
 import os
 from .operators import operator2list
 from . import operators
@@ -10,14 +15,13 @@ from . import parallel
 from . import kpm
 from . import timing
 from . import algebra
+from .temperaturetk.defaults import fermi_sea_temperature
 from . import densitymatrix
 from . import filesystem as fs
 
 from .fermisurface import multi_fermi_surface
 from .fermisurfacetk.singlefs import fermi_surface
 
-arpack_tol = 1e-5
-arpack_maxiter = 10000
 
 
 
@@ -110,9 +114,8 @@ def selected_bands2d(h,output_file="BANDS2D_",nindex=[-1,1],
     es_batch,ws_batch = peigh(hks) # batched numba eigh
   for ik,(x,y) in enumerate(xys):
       if not h.is_sparse: evals,waves = es_batch[ik],ws_batch[ik] # eigenvalues
-      else: evals,waves = algebra.arpack_eigh(hk_gen(ks[ik]),
-              k=max(np.abs(nindex))*2,sigma=0.0,tol=arpack_tol,
-              which="LM") # orthonormal in degenerate levels
+      else: evals,waves = algebra.partial_eigh(hk_gen(ks[ik]),
+              max(np.abs(nindex))*2,sigma=0.0) # orthonormal, whole levels
       waves = waves.transpose() # transpose
       epos,wfpos = [],[] # positive
       eneg,wfneg = [],[] # negative
@@ -245,6 +248,25 @@ def ev(h,operator=None,nk=30,**kwargs):
 
 
 
+def site_ev(h,operator=None,nk=30,**kwargs):
+  """Site-resolved expectation values of a list of operator matrices, one
+  array of length nsites per matrix, sharing one density matrix. On site i
+  this is <P_i A> = Tr(rho P_i A), with P_i the projector on the
+  components of site i, so it is the sum over the components a of site i
+  of sum_b A[a,b] dm[a,b], dm being the transpose of rho (see ev). That
+  is O(nnz(A)) per operator, instead of one N x N product per site. None
+  stands for the identity, the occupation of each site"""
+  dm = densitymatrix.full_dm(h,nk=nk,**kwargs)
+  if not isinstance(operator,list): operator = [operator]
+  out = []
+  for A in operator:
+    if A is None: rows = np.asarray(dm.diagonal()).ravel() # the identity
+    else: rows = np.asarray(csr_matrix(A).multiply(dm).sum(axis=1)).ravel()
+    out.append(h.full2profile(rows).real) # sum the components of each site
+  return out
+
+
+
 def real_space_vev(h,operator=None,nk=1,nrep=3,name="REAL_SPACE_VEV.OUT",
         write=None,**kwargs):
     """Compute the expectation value in real space"""
@@ -290,6 +312,7 @@ def total_energy(h,nk=10,nbands=None,use_kpm=False,random=False,
   complex eigenvalues whose real part lies below fermi, the real part of
   the biorthogonal expectation value of H in the state that
   densitymatrix.biorthogonal_dm describes, on the k-mesh only"""
+  mode = keywords.canonical(mode,_TOTAL_ENERGY_MODES) # any case
   if h.non_hermitian:
       if h.has_eh or use_kpm or nbands is not None or mode!="mesh":
           raise NotImplementedError("the total energy of a non-Hermitian "
@@ -341,7 +364,8 @@ def total_energy(h,nk=10,nbands=None,use_kpm=False,random=False,
     else: # conventional diagonalization
       if nbands is None: vv = algebra.eigvalsh(hk) # diagonalize k hamiltonian
       else: 
-          vv,aa = slg.eigsh(hk,k=4*nbands,which="LM",sigma=0.0) 
+          vv = algebra.partial_eigh(hk,min(4*nbands,hk.shape[0]),sigma=0.0,
+                  return_eigenvectors=False)
           vv = -np.sort(-(vv[vv<fermi])) # negative eigenvalues
           vv = vv[0:nbands] # get the negative eigenvlaues closest to EF
       return eh_energy(np.sum(vv[vv<fermi]),hk) # sum energies below fermi energy
@@ -377,8 +401,8 @@ def total_energy(h,nk=10,nbands=None,use_kpm=False,random=False,
         raise NotImplementedError("the integrated total energy is only "
                 "implemented for 1d and 2d Hamiltonians")
   else:
-      raise ValueError("unknown mode; the total energy accepts 'mesh', "
-              "'random' and 'integrate'")
+      raise ValueError("unknown mode "+repr(mode)+"; the total energy "
+              "accepts "+", ".join(repr(m) for m in _TOTAL_ENERGY_MODES))
   return etot
 
 
@@ -390,10 +414,12 @@ from .filling import eigenvalues
 
 
 
+@keywords.renamed_keywords(verbosity='verbose')
 def reciprocal_map(h,f,nk=40,reciprocal=True,nsuper=1,
         filename="MAP.OUT",
-        write=None,verbosity=0,grid=False):
+        write=None,verbose=0,grid=False):
     """ Calculates the reciprocal map of something"""
+    verbosity = verbose # 0 prints nothing
     write = filewrite.resolve(write,True) # the call, else the global switch
     if reciprocal: fR = h.geometry.get_k2K_generator()
     else: fR = lambda x: x
@@ -407,7 +433,7 @@ def reciprocal_map(h,f,nk=40,reciprocal=True,nsuper=1,
           ks.append([x,y,0.])
     ks = np.array(ks)
     tr = timing.Testimator(filename.replace(".OUT",""),
-                maxite=len(ks),silent=verbosity==0)
+                maxiter=len(ks),silent=verbosity==0)
     def fp(ki): # function to compute the quantity
         if parallel.cores == 1: tr.iterate()
         else: print("Doing",ki)
@@ -464,7 +490,7 @@ from .filling import get_fermi_energy
 
 
 
-def get_fermi_energy_T(es,filling,T=0.):
+def get_fermi_energy_T(es,filling,T=0.,fractional=False):
     """Fermi energy of a set of eigenvalues at temperature T.
 
     filling.get_fermi_energy answers this at T=0, by sorting the
@@ -482,16 +508,29 @@ def get_fermi_energy_T(es,filling,T=0.):
     with the level spacing around it (the near-zero-T regime the SCF loops
     default to) -- so this is a refinement of that answer, not a
     replacement for it. Otherwise the electron count is monotonic in mu,
-    and the root is bracketed around the T=0 estimate and bisected."""
+    and the root is bracketed around the T=0 estimate and bisected.
+
+    fractional=False counts round(len(es)*filling) electrons, the whole
+    number of states the T=0 cut holds. fractional=True counts
+    len(es)*filling itself: between two whole numbers the Fermi level then
+    sits in a level, which the Fermi-Dirac weight occupies in part. The
+    normal-state mean-field loops ask for it (scftk.densitydensity,
+    scftk.spinspin), so that they hold the charge the KPM loop holds.
+    Levels degenerate up to the rounding of the energies, about 1e-14,
+    then get occupations that differ by that splitting times 1/(4T), 1e-8
+    at T=1e-7, unless the caller gives each multiplet its mean energy
+    first (densitymatrix.group_degenerate_levels, which
+    full_dm_accumulate_sparse_with_fermi does). T=0 always rounds, since a
+    step fills a level fully or not at all."""
     mu0 = get_fermi_energy(es,filling) # zero temperature count
     if T is None or T<=0.: return mu0 # zero temperature, nothing to refine
     es = np.array(es)
-    # the number of states the T=0 cut occupies, i.e. the same rounding
-    # get_fermi_energy itself applies: `filling` is a fraction of a discrete
-    # set of states, and asking for a fractional one of them back would mean
-    # pinning mu to a partially occupied level -- a different convention
-    # from the one the rest of the library uses, not a refinement of it
-    ntarget = int(round(len(es)*filling)) # number of electrons requested
+    # the number of electrons asked for: rounded to the whole states the
+    # T=0 cut holds, or with fractional=True not rounded, so that the level
+    # at the Fermi energy is partly occupied and the density matrix holds
+    # the fractional charge, as the KPM count does
+    # (kpmtk.densitymatrix_kpm._moment_count)
+    ntarget = len(es)*filling if fractional else int(round(len(es)*filling))
     # Full or empty: no finite mu holds exactly every state (or none) at
     # T>0, and the T=0 cut, 1e-5 above the top state, occupies that state
     # only by 1/(1+exp(-1e-5/T)), about 1/2 once T >> 1e-5. So mu goes 40 T
@@ -512,13 +551,24 @@ def get_fermi_energy_T(es,filling,T=0.):
               +" electrons at T="+str(T)+" for this spectrum")
         w *= 2.
     from scipy.optimize import brentq
-    return brentq(lambda mu: nelec(mu)-ntarget,mu0-w,mu0+w,xtol=1e-12)
+    # inside a level the count rises by a whole state over a few T, so the
+    # tolerance in mu scales with T: 1e-12 at T=1e-7 left 1e-6 of an
+    # electron, a noise in the mean field that kept the loop from going
+    # below 5e-6. The floor is then the rounding of mu itself
+    return brentq(lambda mu: nelec(mu)-ntarget,mu0-w,mu0+w,
+            xtol=1e-10*T,rtol=4*np.finfo(float).eps)
 
 
-def get_fermi4filling(h,filling,nk=8,T=0.):
-    """Return the fermi energy for a certain filling. For a non-Hermitian
+def get_fermi4filling(h,filling,nk=8,T=None,fractional=False):
+    """Return the fermi energy for a certain filling. T is the temperature
+    of the count; None (the default) is temperaturetk.defaults.FERMI_SEA_T,
+    T=0, the step. For a non-Hermitian
     Hamiltonian it cuts the real parts of the complex eigenvalues, which
-    is how the states are occupied in densitymatrix.biorthogonal_dm"""
+    is how the states are occupied in densitymatrix.biorthogonal_dm.
+    fractional, see get_fermi_energy_T; a Nambu h always rounds, since the
+    charge of its paired state is held by scftk.superscf.BdGFermiLevel and
+    the fill of its shell (ShellFilling)"""
+    T = fermi_sea_temperature(T)
     if h.has_eh: # the normal state; a BdG mean field corrects it on the
         # charge of the paired state, see scftk.superscf.BdGFermiLevel
         h0 = h.copy()
@@ -526,10 +576,10 @@ def get_fermi4filling(h,filling,nk=8,T=0.):
         return get_fermi4filling(h0,filling,nk=nk,T=T) # workaround
     elif h.non_hermitian: # the real parts, see biorthogonal_dm
         es = densitymatrix.nonhermitian_eigenvalues(h,nk=nk).real
-        return get_fermi_energy_T(es,filling,T=T)
+        return get_fermi_energy_T(es,filling,T=T,fractional=fractional)
     else:
         es = eigenvalues(h,nk=nk,notime=True)
-        return get_fermi_energy_T(es,filling,T=T)
+        return get_fermi_energy_T(es,filling,T=T,fractional=fractional)
 
 def _occupations(es,T):
     """Occupations of the energies es at temperature T: a step at zero

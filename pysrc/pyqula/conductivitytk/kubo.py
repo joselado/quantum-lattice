@@ -2,6 +2,7 @@
 # Hamiltonian. The physics, the units and the sign conventions are
 # documented in the public entry point, conductivity.py -- read that
 # first; this module only holds the machinery.
+from .. import keywords
 import numpy as np
 from numba import jit, prange
 
@@ -9,6 +10,8 @@ from .. import algebra
 from .. import current
 from .. import klist
 from .. import parallel
+from ..temperaturetk.defaults import kubo_temperature
+from ..temperaturetk.defaults import fermi_surface_temperature
 from ..htk.eigenvectors import hk_matrix_batch, parallel_diagonalization
 
 
@@ -76,6 +79,28 @@ def _cell_factors(h):
         "the Kubo velocities are implemented for dimensionality 1, 2 or 3, "
         "got dimensionality "+str(dim))
     return orders,np.array(avecs)/(2.*np.pi),cellvol
+
+
+def flat_axes(h):
+    """The Cartesian axes along which h has no bond: every lattice vector
+    of a periodic direction and every offset between two sites of the cell
+    have a zero component there (z in a planar 2D cell, y and z in a
+    straight chain). Every k-derivative of H along such an axis is exactly
+    zero, and so is every response with an index on it. A buckled or
+    multilayer cell has z offsets, so z is not flat there."""
+    jac = _cell_factors(h)[1]
+    r = np.array(h.geometry.r,dtype=np.float64)
+    return [a for a in range(3)
+            if not np.any(jac[:,a]!=0.) and not np.any(r[:,a]!=r[0,a])]
+
+
+def nonflat_components(h,labels):
+    """Positions in labels, a list of Cartesian index tuples such as
+    (0,1,1), of the components with no index on a flat axis of h
+    (flat_axes). The response of every other component is exactly zero"""
+    flat = flat_axes(h)
+    return [i for (i,lab) in enumerate(labels)
+            if not any(a in flat for a in lab)]
 
 
 def _bond_vectors(h,n):
@@ -404,7 +429,12 @@ def _sigma_jit(dE,ratio,vs,omegas,delta):
     The parallel loop runs over frequencies rather than over k-points so
     that each thread owns one output slice out[iw] -- no reduction and no
     race, and no (nk,nomega,3,3) temporary, which would dominate the
-    memory footprint on a fine mesh."""
+    memory footprint on a fine mesh.
+
+    This is the direct form of the sum, which redoes every product of
+    velocities at every frequency. The mesh sums use _sigma_sum, which
+    gives the same result faster; this one is kept as its reference in
+    tests/conductivity."""
     nk = dE.shape[0]
     n = dE.shape[1]
     nw = omegas.shape[0]
@@ -427,14 +457,87 @@ def _sigma_jit(dE,ratio,vs,omegas,delta):
     return 1j*out
 
 
+def _sigma_sum(dE,ratio,vs,omegas,delta):
+    """The same sum as _sigma_jit, with the same arguments and output,
+    but with the work that does not depend on the frequency done once.
+
+    The numerators M[p,ab] = ratio_nm v^a_nm v^b_mn are built a single
+    time, only for the band pairs p = (k,n,m) with ratio != 0 and only for
+    the Cartesian axes where the velocity is not identically zero (x and y
+    in a planar 2D cell, x in a straight chain). The loop over frequencies
+    is then a contiguous sum over p of M[p]/(w + i delta - dE[p])
+    (_sigma_pairs_jit). The components with an inactive axis are exactly
+    zero, as in _sigma_jit."""
+    nw = len(omegas)
+    act = [a for a in range(3) if np.any(vs[:,a]!=0.)] # nonzero velocities
+    comps = [(a,b) for a in act for b in act]
+    out = np.zeros((nw,3,3),dtype=np.complex128)
+    if not comps: return out
+    comps = np.array(comps,dtype=np.int64)
+    npair = np.count_nonzero(ratio) # the pairs that contribute
+    dEp,Mp = _numerators_jit(dE,ratio,vs,comps,npair)
+    s = _sigma_pairs_jit(dEp,Mp,np.asarray(omegas,dtype=np.float64),delta)
+    for (c,(a,b)) in enumerate(comps): out[:,a,b] = s[:,c]
+    return out
+
+
+@jit(nopython=True,cache=True)
+def _numerators_jit(dE,ratio,vs,comps,npair):
+    """The transition energies dEp[p] and the numerators Mp[p,c] =
+    ratio_nm v^a_nm v^b_mn, (a,b) = comps[c], of the npair band pairs
+    p = (k,n,m) with ratio != 0, in the order of the mesh, see _sigma_sum"""
+    nk = dE.shape[0]
+    n = dE.shape[1]
+    nc = comps.shape[0]
+    dEp = np.empty(npair,dtype=np.float64)
+    Mp = np.empty((npair,nc),dtype=np.complex128)
+    p = 0
+    for ik in range(nk): # loop over k-points
+        for i in range(n): # loop over bands
+            for j in range(n): # loop over bands
+                r = ratio[ik,i,j]
+                if r==0.: continue # switched off or unoccupied pair
+                dEp[p] = dE[ik,i,j]
+                for c in range(nc):
+                    Mp[p,c] = r*vs[ik,comps[c,0],i,j]*vs[ik,comps[c,1],j,i]
+                p += 1
+    return dEp,Mp
+
+
+@jit(nopython=True,parallel=True,cache=True)
+def _sigma_pairs_jit(dEp,Mp,omegas,delta):
+    """i sum_p Mp[p,c]/(w + i delta - dEp[p]) for every frequency w and
+    every column c, see _sigma_sum. The resolvent is written in real
+    arithmetic, (x - i delta)/(x^2 + delta^2) with x = w - dE, which
+    avoids a complex division per term. As in _sigma_jit the parallel loop
+    runs over frequencies, so each thread owns its output row."""
+    npair = dEp.shape[0]
+    nc = Mp.shape[1]
+    nw = omegas.shape[0]
+    d2 = delta*delta
+    out = np.zeros((nw,nc),dtype=np.complex128)
+    for iw in prange(nw): # parallel loop over frequencies
+        w = omegas[iw]
+        acc = np.zeros(nc,dtype=np.complex128)
+        for p in range(npair): # loop over the contributing band pairs
+            x = w - dEp[p]
+            inv = 1./(x*x + d2)
+            g = complex(x*inv,-delta*inv) # 1/(w + i delta - dE)
+            for c in range(nc): acc[c] += g*Mp[p,c]
+        out[iw] = acc
+    return 1j*out
+
+
 def _slab_size(n):
     """k-points per slab of the mesh sums with n bands: the velocities
-    (48 n^2 bytes per k-point) and the occupation weights with their
-    temporaries (about 41 n^2) of one slab fit in _slab_bytes, but a slab
-    is never smaller than one batch of the diagonalization, _kbatch, which
-    holds as much per k-point already and keeps the threads of the batched
-    eigh busy"""
-    return max(_kbatch,int(_slab_bytes//(100.*n*n)))
+    (48 n^2 bytes per k-point), the occupation weights with their
+    temporaries (about 41 n^2) and the numerators of _sigma_sum (up to
+    152 n^2, nine components in 3D) of one slab fit in _slab_bytes, with
+    a margin, but a slab is never
+    smaller than one batch of the diagonalization, _kbatch, which holds as
+    much per k-point already and keeps the threads of the batched eigh
+    busy"""
+    return max(_kbatch,int(_slab_bytes//(300.*n*n)))
 
 
 def _mesh_sum(h,ks,window,degeneracy_tol,term):
@@ -470,12 +573,26 @@ def _mesh_sum(h,ks,window,degeneracy_tol,term):
 def _sigma_grid(h,energies,nk,T,delta,intraband,interband,degeneracy_tol,
         tolerance=None,window=None):
     """Optical conductivity tensor as a plain sum over the uniform mesh"""
+    return _sigma_grid_channels(h,energies,nk,T,delta,
+            [(intraband,interband)],degeneracy_tol,window=window)[0]
+
+
+def _sigma_grid_channels(h,energies,nk,T,delta,channels,degeneracy_tol,
+        window=None):
+    """The grid conductivity for every (intraband,interband) switch pair of
+    channels, as an array (len(channels),len(energies),3,3). The channels
+    differ only in the occupation weights, so they share one
+    diagonalization of the mesh and one rotation of the velocities"""
     ks = _kmesh(h,nk)
-    def term(es,vs,scale): # the Kubo sum over the k-points of a slab
-        ratio,dE = _response_weights(es,T,degeneracy_tol*scale,
-                intraband=intraband,interband=interband)
+    def term(es,vs,scale): # the Kubo sums over the k-points of a slab
         parallel.set_num_threads() # set the number of threads for numba
-        return _sigma_jit(dE,ratio,vs,energies,delta)
+        out = []
+        for (intra,inter) in channels:
+            ratio,dE = _response_weights(es,T,degeneracy_tol*scale,
+                    intraband=intra,interband=inter)
+            out.append(_sigma_sum(dE,ratio,vs,energies,delta))
+            del ratio,dE # freed before the next channel
+        return np.array(out)
     sigma,cellvol = _mesh_sum(h,ks,window,degeneracy_tol,term)
     return sigma/(len(ks)*cellvol) # (1/V) sum_k, with V = N_k * V_cell
 
@@ -525,20 +642,50 @@ def optical_conductivity(h,energies=None,nk=20,T=None,delta=0.1,
         integration="grid",tolerance=1e-6,ewindow=None,nv=None,nc=None):
     """Kubo-Greenwood optical conductivity tensor, see
     conductivity.optical_conductivity for the documentation."""
+    window,integration,energies,T = _arguments(energies,T,delta,
+            integration,ewindow,nv,nc)
+    sigma = _integrations[integration](h,energies,nk,T,delta,intraband,
+            interband,degeneracy_tol,tolerance=tolerance,window=window)
+    if component is not None:
+        return energies,sigma[:,_index(component[0]),_index(component[1])]
+    return energies,sigma
+
+
+def _arguments(energies,T,delta,integration,ewindow,nv,nc):
+    """The band window, the integration name, the frequencies and the
+    temperature of optical_conductivity, checked and with their defaults"""
     from .kubowindow import get_window
     window = get_window(ewindow=ewindow,nv=nv,nc=nc)
+    integration = keywords.canonical(integration,_integrations) # any case
     if integration not in _integrations:
         raise ValueError("unknown integration '"+str(integration)+"' for "
           +"the optical conductivity; it must be one of "
           +str(get_integration_names()))
     if energies is None: energies = np.linspace(0.,4.,100)
     energies = np.array(energies,dtype=np.float64)
-    if T is None: T = delta # same default as chitk/chiAB.py
-    sigma = _integrations[integration](h,energies,nk,T,delta,intraband,
-            interband,degeneracy_tol,tolerance=tolerance,window=window)
-    if component is not None:
-        return energies,sigma[:,_index(component[0]),_index(component[1])]
-    return energies,sigma
+    T = kubo_temperature(T,delta) # T=None is T=delta
+    return window,integration,energies,T
+
+
+def optical_conductivity_parts(h,energies=None,nk=20,T=None,delta=0.1,
+        degeneracy_tol=1e-6,integration="grid",tolerance=1e-6,ewindow=None,
+        nv=None,nc=None):
+    """The interband and the intraband parts of optical_conductivity,
+    returned as (energies, sigma_inter, sigma_intra), each of shape
+    (len(energies),3,3), with the same keywords. With integration="grid"
+    both come from one diagonalization of the mesh; the other integrations
+    compute the two parts one after the other"""
+    window,integration,energies,T = _arguments(energies,T,delta,
+            integration,ewindow,nv,nc)
+    channels = [(False,True),(True,False)] # interband, intraband
+    if integration=="grid":
+        inter,intra = _sigma_grid_channels(h,energies,nk,T,delta,channels,
+                degeneracy_tol,window=window)
+    else:
+        inter,intra = [_integrations[integration](h,energies,nk,T,delta,
+                ia,ie,degeneracy_tol,tolerance=tolerance,window=window)
+                for (ia,ie) in channels]
+    return energies,inter,intra
 
 
 def _index(c):
@@ -550,7 +697,7 @@ def _index(c):
 
 def drude_weight(h,nk=20,T=None,degeneracy_tol=1e-6):
     """Drude (intraband) weight tensor, see conductivity.drude_weight"""
-    if T is None: T = 0.05
+    T = fermi_surface_temperature(T) # T=None is FERMI_SURFACE_T
     ks = _kmesh(h,nk)
     # D_ab = (1/V) sum_k sum_{nm in a degenerate block} (-df/dE) v^a_nm v^b_mn
     # The trace over each degenerate block makes this real and basis
@@ -567,7 +714,7 @@ def drude_weight(h,nk=20,T=None,degeneracy_tol=1e-6):
 def sum_rule_weight(h,nk=20,T=None):
     """Diamagnetic (inverse effective mass) weight tensor, see
     conductivity.sum_rule_weight"""
-    if T is None: T = 0.05
+    T = fermi_surface_temperature(T) # as drude_weight, to compare with it
     hm,orders,hkgen,jac,dr,cellvol,scale = _setup(h)
     tms,dirs = _hopping_arrays(hm) # hoppings, stacked once for the mesh
     ks = _kmesh(h,nk)

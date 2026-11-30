@@ -25,7 +25,6 @@ from pyqula import operators
 from pyqula import bandstructure
 from pyqula import islands
 from pyqula import ribbon
-from pyqula import hybrid
 from pyqula import kdos
 from pyqula import potentials
 from pyqula import supercell

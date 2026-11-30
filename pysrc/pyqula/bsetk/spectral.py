@@ -12,8 +12,8 @@ so it counts excitons per unit cell and energy, and integrates to nv*nc
 without an operator. That is a resolvent, and the Chebyshev expansion of
 chebyshev.py gives it from matrix-vector products alone, with the block
 applied as a convolution on the mesh (convolution.py), which is Q-agnostic.
-The trace is stochastic, over nrand random-phase vectors, and exact over
-the unit vectors once nrand reaches the number of pairs, or with the
+The trace is stochastic, over ntries random-phase vectors, and exact over
+the unit vectors once ntries reaches the number of pairs, or with the
 dense route.
 
 O is an electronic operator (anything h.get_operator takes: a name such as
@@ -41,6 +41,7 @@ method="dense" computes the same two quantities from the eigenvectors of
 the dense BSE, as the reference of the Chebyshev route.
 """
 import numpy as np
+from .. import keywords
 
 
 # the BSE options the spectral function forwards
@@ -58,8 +59,12 @@ def get_method_names():
 
 
 def _check_name(value,names,what):
+    """Refuse a value of what= that is not in names, and return its
+    canonical spelling, in any case"""
+    value = keywords.canonical(value,names)
     if value not in names: raise ValueError("%s must be one of %s, got %r"%(
         what,", ".join(repr(n) for n in sorted(names)),value))
+    return value
 
 
 def _band_matrix(op,C,ks):
@@ -152,6 +157,13 @@ class _Dense():
         self.U = np.array(b.amplitudes.T) # (npair,nexc)
     def bounds(self):
         return np.min(self.E),np.max(self.E)
+    @staticmethod
+    def window(h,q,nk,W,kw):
+        """The bounds of the spectrum at q, from the energies alone"""
+        from .solve import BSE
+        E = np.real(BSE(h,Q=q,nk=nk,tda=True,solver="dense",screening=W,
+                vectors=False,**kw).energies)
+        return np.min(E),np.max(E)
     def trace(self,P,R,es,delta):
         """sum_i <P_i|A(w)|R_i>, A(w) = -Im G(w)/pi, with the weights of
         every exciton taken from its eigenvector"""
@@ -182,6 +194,10 @@ class _Chebyshev():
         self.c,self.s = chebyshev.spectral_bounds(self.f)
     def bounds(self):
         return self.c-self.s,self.c+self.s
+    @classmethod
+    def window(cls,h,q,nk,W,kw):
+        """The bounds of the spectrum at q"""
+        return cls(h,q,nk,W,kw).bounds()
     def trace(self,P,R,es,delta):
         """sum_i <P_i|A(w)|R_i>, from one Chebyshev recursion on R, the
         moments <P_i|T_n|R_i> taken on the vectors it already makes"""
@@ -215,7 +231,8 @@ _particles = ("electron","hole")
 _methods = {"kpm":_Chebyshev,"dense":_Dense}
 
 
-def exciton_kdos_bands(h,operator=None,particle="electron",nrand=20,seed=0,
+@keywords.renamed_keywords(nrand='ntries')
+def exciton_kdos_bands(h,operator=None,particle="electron",ntries=20,seed=0,
         **kwargs):
     """Return the exciton density of states A(Q,w) along a q-path, as
     three flat arrays (qs,es,ds): the index of the q-point along the path,
@@ -226,17 +243,17 @@ def exciton_kdos_bands(h,operator=None,particle="electron",nrand=20,seed=0,
     operator projects it, acting on the electron or on the hole of every
     pair (particle=), so that a projector on a set of atoms gives the
     weight of the exciton with its electron (or its hole) there. The
-    trace runs over nrand random-phase vectors drawn with seed, and is
-    exact once nrand reaches the number of pairs, at the cost of one
+    trace runs over ntries random-phase vectors drawn with seed, and is
+    exact once ntries reaches the number of pairs, at the cost of one
     recursion per pair, so that is for small pair bases, where
     method="dense" does the same. Every other keyword is the one of
     exciton_structure_factor"""
-    _check_name(particle,_particles,"particle")
-    if int(nrand)<1: raise ValueError("nrand must be at least 1, got %r"
-            %(nrand,))
+    particle = _check_name(particle,_particles,"particle")
+    if int(ntries)<1: raise ValueError("ntries must be at least 1, got %r"
+            %(ntries,))
     def probe(b,es,delta):
         pb = b.pairs
-        n = pb.npair if b.exact else int(nrand) # every eigenvector is
+        n = pb.npair if b.exact else int(ntries) # every eigenvector is
         # there already on the dense route
         O = None if operator is None else _PairOperator(h,pb,operator,
                 particle)
@@ -260,7 +277,8 @@ def exciton_structure_factor(h,**kwargs):
     qpath/nq select the path as in get_exciton_bands. energies is the
     energy grid, by default 200 points over the spectrum of the BSE
     along the path, which builds the BSE at every q-point twice, once for
-    the window and once for the result. delta is the Lorentzian broadening, and the number of
+    the window (from the energies alone with method="dense") and once for
+    the result. delta is the Lorentzian broadening, and the number of
     Chebyshev moments grows as the spectral width over delta, about
     20 s/delta with s the half width. method="kpm" is the Chebyshev
     resolvent, method="dense" the eigenvectors of the dense BSE, both
@@ -272,24 +290,33 @@ def exciton_structure_factor(h,**kwargs):
     return _qpath_map(h,probe,"exciton_structure_factor",**kwargs)
 
 
+def _path_keywords():
+    """The keywords that _qpath_map takes itself, read from its signature,
+    so that the error of an unknown keyword lists exactly those"""
+    import inspect
+    ps = inspect.signature(_qpath_map).parameters.values()
+    return [p.name for p in ps if p.default is not p.empty
+            and p.kind==p.POSITIONAL_OR_KEYWORD]
+
+
 def _qpath_map(h,probe,name,qpath=None,nq=None,energies=None,delta=0.05,
-        nk=10,method="kpm",**kwargs):
+        nk=10,method="kpm",write=None,**kwargs):
     """probe(b,es,delta) of the BSE b at every q-point of the path, as the
     three flat columns (qs,es,ds)"""
     from ..klist import get_qpath
     from .solve import get_direct_interaction
     from .pairbasis import PairBasis
-    _check_name(method,_methods,"method")
+    method = _check_name(method,_methods,"method")
     bad = sorted(k for k in kwargs if k not in _keys)
     if bad: raise TypeError("%s got unexpected keyword argument(s) %s; "
-            "besides its own it accepts qpath, nq, energies, delta, nk, "
-            "method, %s"%(name,", ".join(bad),", ".join(_keys)))
+            "besides its own it accepts %s"%(name,", ".join(bad),
+            ", ".join(_path_keywords()+list(_keys))))
     if h.dimensionality<1: raise ValueError("%s needs a periodic "
             "Hamiltonian, a 0d system has no center-of-mass momentum"
             %(name,))
     if not delta>0.: raise ValueError("the broadening delta must be "
             "positive, got %r"%(delta,))
-    qpath = get_qpath(h.geometry,qpath,nq) # generate the q-path
+    qpath = get_qpath(h.geometry,qpath,nq,write=write) # the q-path
     kw = dict(kwargs)
     screening,nkW = kw.pop("screening",None),kw.pop("nkW",None)
     W = None
@@ -303,7 +330,7 @@ def _qpath_map(h,probe,name,qpath=None,nq=None,energies=None,delta=0.05,
     if method=="kpm": kw.pop("channel",None) # only the screening uses it
     solver = _methods[method]
     if energies is None: # the window of the spectrum along the path
-        bs = np.array([solver(h,q,nk,W,kw).bounds() for q in qpath])
+        bs = np.array([solver.window(h,q,nk,W,kw) for q in qpath])
         energies = np.linspace(np.min(bs[:,0])-5*delta,
                 np.max(bs[:,1])+5*delta,200)
     es = np.asarray(energies,dtype=np.float64)

@@ -114,7 +114,34 @@ from .pairbasis import PairBasis
 from .gauge import degenerate_groups
 from .solve import solve_pseudo_hermitian
 from ..check import require_spin
+from .. import keywords
 
+
+# channel= of magnon_matrix: which block of the pair basis is kept (see
+# its docstring)
+_magnon_channels = ("auto", "spinflip", "all")
+# by= of magnon_bands_tdhf: how the n branches kept at each q are chosen
+_branch_orders = ("energy", "weight")
+
+
+def get_channel_names():
+    """Every value channel= of magnon_matrix accepts"""
+    return sorted(_magnon_channels)
+
+
+def get_by_names():
+    """Every value by= of magnon_bands_tdhf accepts"""
+    return sorted(_branch_orders)
+
+
+def _check_option(value, names, what):
+    """Refuse a value of what= that is not in names, and return its
+    canonical spelling, in any case"""
+    value = keywords.canonical(value, names)
+    if value not in names:
+        raise ValueError("%s must be one of %s, got %r" % (what,
+            ", ".join(repr(n) for n in sorted(names)), value))
+    return value
 
 
 def band_sz(ck):
@@ -326,8 +353,8 @@ def _channel_blocks(pb, W, R, m1, m2):
     """The interaction part of the three masked Casida blocks for one
     density-density channel W acting in the spin frame R (None for the
     laboratory frame), see masked_blocks"""
-    from .kernel import (direct_block, exchange_block, interaction_tensor,
-                         nonzero_pattern, qdifference_map)
+    from .kernel import (direct_block_kpoints, exchange_block,
+                         interaction_tensor, nonzero_pattern, qdifference_map)
     from .interaction import interaction_at_q, rotate_spinors
     g = pb.geometry
     norm = 1.0/len(pb.kpoints) # 1/N, N the number of unit cells
@@ -354,15 +381,12 @@ def _channel_blocks(pb, W, R, m1, m2):
     Wqs = interaction_tensor(W, g, qs)
     rows, cols = nonzero_pattern(Wqs)
     k1, k2 = pb.kindex[m1], pb.kindex[m2]
-    iq11 = iqk[np.ix_(k1, k1)]
-    iq22 = iqk[np.ix_(k2, k2)]
-    iq12 = iqk[np.ix_(k1, k2)]
-    A = A - direct_block(el[m1], el[m1], ho[m1], ho[m1],
-                         Wqs, iq11, rows, cols, norm)
-    Abar = Abar - direct_block(elA[m2], elA[m2], hoA[m2], hoA[m2],
-                               Wqs, iq22, rows, cols, norm)
-    B = B - direct_block(el[m1], hoA[m2], elA[m2], ho[m1],
-                         Wqs, iq12, rows, cols, norm)
+    A = A - direct_block_kpoints(el[m1], el[m1], ho[m1], ho[m1],
+                                 Wqs, iqk, k1, k1, rows, cols, norm)
+    Abar = Abar - direct_block_kpoints(elA[m2], elA[m2], hoA[m2], hoA[m2],
+                                       Wqs, iqk, k2, k2, rows, cols, norm)
+    B = B - direct_block_kpoints(el[m1], hoA[m2], elA[m2], ho[m1],
+                                 Wqs, iqk, k1, k2, rows, cols, norm)
     return A, Abar, B
 
 
@@ -628,9 +652,7 @@ def magnon_matrix(h, Q=None, nk=10, V=None, channel="auto", nv=None, nc=None,
     ferromagnet)."""
     require_spin(h,"magnons (there is no spin to flip in a spinless "
             "Hamiltonian)")
-    if channel not in ("auto", "spinflip", "all"):
-        raise ValueError("channel must be 'auto', 'spinflip' or 'all', "
-                "got %r"%(channel,))
+    channel = _check_option(channel, _magnon_channels, "channel")
     # bare interaction, i.e. TDHF, one density-density matrix per spin frame
     # the mean field was decoupled in (see interaction_channels)
     W = interaction_channels(h, V=V, transverse=transverse)
@@ -668,8 +690,12 @@ def magnon_matrix(h, Q=None, nk=10, V=None, channel="auto", nv=None, nc=None,
     return MagnonProblem(pb, M, m1, m2, op)
 
 
-def magnon_energies(h, n=None, **kwargs):
-    """Return the magnon energies at a single center-of-mass momentum Q.
+@keywords.renamed_keywords(Q='q')
+def magnon_energies(h, n=None, q=None, **kwargs):
+    """Return the magnon energies at a single center-of-mass momentum q,
+    in units of the reciprocal lattice vectors (q=None is q=0). The name
+    is q=, as in the spin-wave model of spinwaves.SpinModel; the old Q=
+    raises a TypeError that says so.
 
     The Casida spectrum splits into an excitation branch, one energy per
     resonant pair kept, and a de-excitation branch which is the mirror of
@@ -693,7 +719,7 @@ def magnon_energies(h, n=None, **kwargs):
     A sizable imaginary part on any energy means the mean-field reference
     is unstable against that excitation, and is returned rather than
     dropped, exactly as in a BSE solve."""
-    p = magnon_matrix(h, **kwargs)
+    p = magnon_matrix(h, Q=q, **kwargs)
     if p.n2 == 0: # no de-excitation half at all, ordinary Hermitian problem
         es, _ = _solve_resonant(p.M)
         es = np.sort(es)
@@ -854,7 +880,8 @@ def goldstone_residual(h, nk=10, relative=True, **kwargs):
     return res
 
 
-def magnon_bands_tdhf(h, qpath=None, nq=None, n=None, by="energy", **kwargs):
+def magnon_bands_tdhf(h, qpath=None, nq=None, n=None, by="energy",
+        write=None, **kwargs):
     """Return the magnon bands E(Q) of a magnetic mean-field state, from
     the spin-flip channel of the Bethe-Salpeter equation.
 
@@ -888,12 +915,11 @@ def magnon_bands_tdhf(h, qpath=None, nq=None, n=None, by="energy", **kwargs):
         raise ValueError("magnon bands need a periodic Hamiltonian; a 0d "
                 "system has no momentum to disperse in. Use "
                 "magnon_energies for its discrete spin excitations")
-    if by not in ("energy", "weight"):
-        raise ValueError("by must be 'energy' or 'weight', got %r"%(by,))
+    by = _check_option(by, _branch_orders, "by")
     from ..klist import get_qpath
-    qpath = get_qpath(h.geometry, qpath, nq) # generate the q-path
+    qpath = get_qpath(h.geometry, qpath, nq, write=write) # the q-path
     def f(q):
-        if by == "energy": return magnon_energies(h, Q=q, n=n, **kwargs)
+        if by == "energy": return magnon_energies(h, q=q, n=n, **kwargs)
         es, w = magnon_spectrum(h, Q=q, **kwargs)
         keep = np.argsort(-w)[0:(len(es) if n is None else n)]
         return np.sort_complex(es[keep])

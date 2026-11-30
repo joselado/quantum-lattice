@@ -10,7 +10,9 @@ from .operators import Operator
 
 
 def chargechi(h,i=0,j=0,es=np.linspace(-3.0,3.0,100),delta=0.01,temp=1e-7):
-    """Compute charge response function"""
+    """Compute the charge response function between the orbitals i and j,
+    with Fermi-Dirac occupations at the temperature temp (step
+    occupations for temp=0)"""
     if h.dimensionality!=0:
         raise ValueError("the charge response function is only implemented "
                 "for 0d Hamiltonians")
@@ -26,14 +28,24 @@ def chargechi(h,i=0,j=0,es=np.linspace(-3.0,3.0,100),delta=0.01,temp=1e-7):
     return es,elementchi(ws,esh,ws,esh,es,i,j,temp,delta,out)
 
 @jit(nopython=True,cache=True)
+def occupation(e,T):
+    """Fermi-Dirac occupation of a state of energy e at temperature T,
+    (1 - tanh(e/2T))/2 as in chitk/static.py, and the step e<0 for T<=0"""
+    if T<=0.:
+        if e<0.: return 1.0
+        return 0.0
+    return (1. - np.tanh(e/(2.*T)))/2.
+
+
+@jit(nopython=True,cache=True)
 def elementchi(ws1,es1,ws2,es2,omegas,ii,jj,T,delta,out):
     """Compute the response function"""
     out  = out*0.0 # initialize
     n = len(ws1) # number of wavefunctions
     for i in range(n): # first loop over states
-      oi = es1[i]<0.0 # first occupation
+      oi = occupation(es1[i],T) # first occupation
       for j in range(n): # second loop over states
-          oj = es2[j]<0.0 # second occupation
+          oj = occupation(es2[j],T) # second occupation
           # the Lehmann matrix element is
           # <n|rho_ii|m><m|rho_jj|n>, i.e. conj(psi_n(ii)) psi_m(ii)
           # times conj(psi_m(jj)) psi_n(jj). This used to conjugate the
@@ -60,9 +72,9 @@ def elementchi_row(ws1,es1,ws2,es2,omegas,ii,T,delta):
     for jj in prange(n): # loop over the second orbital index, in parallel
         row = np.zeros(ne,dtype=np.complex128)
         for i in range(n): # first loop over states
-            oi = es1[i]<0.0 # first occupation
+            oi = occupation(es1[i],T) # first occupation
             for j in range(n): # second loop over states
-                oj = es2[j]<0.0 # second occupation
+                oj = occupation(es2[j],T) # second occupation
                 # see elementchi: the conjugation goes on the first
                 # amplitude of each pair, not on both of one index
                 fac = np.conjugate(ws1[i][ii])*ws2[j][ii] # add the factor
@@ -78,7 +90,9 @@ def elementchi_row(ws1,es1,ws2,es2,omegas,ii,T,delta):
 
 
 def chargechi_row(h,i=0,es=np.linspace(-3.0,3.0,100),delta=1e-6,temp=1e-7):
-    """Compute charge response function"""
+    """Compute the charge response function between the orbital i and
+    every orbital, one row per orbital, with Fermi-Dirac occupations at
+    the temperature temp (step occupations for temp=0)"""
     if h.dimensionality!=0:
         raise ValueError("the charge response function is only implemented "
                 "for 0d Hamiltonians")
@@ -104,19 +118,20 @@ def chargechi_reciprocal(h,i=None,
         raise ValueError("the reciprocal-space charge susceptibility is only "
                 "implemented for 0d Hamiltonians")
     if i is None: i = h.geometry.get_central(1)[0]
-    # compute correlators
-    cs = chargechi_row(h,es=es,delta=delta,**kwargs) 
-    # get the distances
-    dx = np.abs(h.geometry.r[:,0] - h.geometry.r[i,0])
-    # now do the interpolation
-    from scipy.interpolate import interp1d
-    xs = np.linspace(0.,np.max(dx),len(dx))
-    cs = np.array([interp1d(xs,ic)(xs) for ic in cs.T]).T
-#    if len(cs)!=len(h.geometry.r[:,0]): raise
+    # the correlators of the site i with every site; i was resolved and
+    # then not passed, so this was the row of site 0 whatever i was. The
+    # interpolation that followed evaluated on the points it was built
+    # on, a no-op, and is gone. The transform runs along x, so the sites
+    # are put in the order of their x coordinate first (a chain whose
+    # sites are already in that order is unchanged), keeping the orbitals
+    # of each site together; it assumes evenly spaced sites, as in a chain
+    cs = chargechi_row(h,i=i,es=es,delta=delta,**kwargs)
+    norb = len(cs)//len(h.geometry.r) # orbitals per site
+    sites = np.argsort(h.geometry.r[:,0],kind="stable")
+    cs = cs[(norb*sites[:,None] + np.arange(norb)[None,:]).reshape(-1)]
     freq = np.fft.fftfreq(len(cs[:,0])) # get the frequencies
     # perform the fourier transform
     fcs = np.array([np.fft.fft(ic) for ic in cs.T])
-    print(fcs.shape,es.shape,freq.shape)
     if write:
       fo = open("CHIK.OUT","w")
       for i in range(len(freq)):

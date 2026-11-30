@@ -1,5 +1,6 @@
 from __future__ import print_function
 import numpy as np
+import numbers
 from copy import deepcopy
 from scipy.sparse import bmat
 from scipy.sparse import csc_matrix as csc
@@ -15,6 +16,9 @@ from .helptk import get_docstring
 
 class Geometry:
     """ Class for a geometry in a system """
+    # numpy defers v + g to Geometry.__radd__ instead of adding the
+    # geometry to each entry of the array v
+    __array_ufunc__ = None
     def __init__(self):
         self.data = dict() # empty dictionary with different data
         self.has_sublattice = False # has sublattice index
@@ -62,7 +66,10 @@ class Geometry:
     def __sub__(self,a):
         return self + (-1)*a
     def __radd__(self,g1):
-        return sum_geometries(self,g1)
+        # g1 is not a Geometry here, so it is a shift vector, which commutes,
+        # or the 0 that the builtin sum() starts from
+        if isinstance(g1,numbers.Number) and g1==0: return self.copy()
+        return self + g1
     def get_kmesh(self,**kwargs):
         """Return the k-mesh"""
         return klist.kmesh(self.dimensionality,**kwargs)
@@ -163,12 +170,12 @@ class Geometry:
     def periodic_vector(self):
       return periodic_vector(self)
     def get_sublattice(self,**kwargs):
-      """Initialize the sublattice"""
-      if self.has_sublattice: 
-          self.sublattice = get_sublattice(self.r,**kwargs)
-      else: 
-          self.sublattice = get_sublattice(self.r,**kwargs)
-          self.has_sublattice = True
+      """Two-color the sites, storing +1 and -1 in self.sublattice. The
+      bonds to the neighboring cells fix the relative sign of parts of
+      the cell that no bond inside it joins"""
+      vectors = [self.a1,self.a2,self.a3][:self.dimensionality]
+      self.sublattice = get_sublattice(self.r,vectors=vectors,**kwargs)
+      self.has_sublattice = True
     def shift(self,r0):
       """Move the origin to r0, in place: every position r becomes r-r0,
       so the sites move by -r0. A periodic geometry then has its
@@ -593,24 +600,29 @@ def get_supercell(self,nsuper,store_primal=False):
         return supercelltk.non_orthogonal_supercell(self,nsuper)
     if self.dimensionality==1:
         if checkclass.is_iterable(nsuper): nsuper = nsuper[0]
-        return supercell1d(self,nsuper)
+        if not supercelltk.is_whole(nsuper):
+          raise NotImplementedError("in 1d only integer supercells are "
+                  "implemented, nsuper must be a whole number; got "
+                  +str(nsuper))
+        return supercell1d(self,int(round(nsuper)))
     elif self.dimensionality==2:
         nsuper = number2array(nsuper,d=2) # get an array
-        nsuper1 = nsuper[0] 
-        nsuper2 = nsuper[1]
-        if np.max(np.abs(nsuper-np.round(nsuper)))>1e-5:
+        if not all(supercelltk.is_whole(n) for n in nsuper):
             return supercelltk.target_angle_volume(self,angle=None,
-                    volume=nsuper1*nsuper2)
-        else: return supercell2d(self,n1=nsuper1,n2=nsuper2)
+                    volume=nsuper[0]*nsuper[1])
+        # a whole number given as a float, 7.0 or np.sqrt(49), is that integer
+        nsuper1 = int(round(nsuper[0]))
+        nsuper2 = int(round(nsuper[1]))
+        return supercell2d(self,n1=nsuper1,n2=nsuper2)
     elif self.dimensionality==3:
         nsuper = number2array(nsuper,d=3)
-        if np.max(np.abs(nsuper-np.round(nsuper)))>1e-5: # not implementet
+        if not all(supercelltk.is_whole(n) for n in nsuper):
           raise NotImplementedError("in 3d only integer supercells are "
                   "implemented, nsuper must be a whole number in each "
-                  "direction")
-        nsuper1 = nsuper[0]
-        nsuper2 = nsuper[1]
-        nsuper3 = nsuper[2]
+                  "direction; got "+str(list(nsuper)))
+        nsuper1 = int(round(nsuper[0]))
+        nsuper2 = int(round(nsuper[1]))
+        nsuper3 = int(round(nsuper[2]))
         s = supercell3d(self,n1=nsuper1,n2=nsuper2,n3=nsuper3)
     else:
         raise NotImplementedError("a supercell is only implemented for "

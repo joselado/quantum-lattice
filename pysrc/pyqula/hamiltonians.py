@@ -39,9 +39,31 @@ import pickle
 from .htk import mode as hamiltonianmode
 from .htk import symmetry
 
-#import data
-
 optimal = False
+
+
+# method= of get_magnon_bands: name -> (module, function) that computes the
+# bands, imported only when the method is used
+_MAGNON_BAND_METHODS = {"rpa": ("chi","magnon_bands"),
+        "pair": ("chi","pair_magnon_bands"),
+        "tdhf": ("bse","magnon_bands_tdhf")}
+
+
+def get_magnon_band_methods():
+    """Every value method= of get_magnon_bands accepts"""
+    return sorted(_MAGNON_BAND_METHODS)
+
+
+def magnon_band_method(method):
+    """Refuse an unknown method= of get_magnon_bands and return its
+    canonical spelling, in any case"""
+    from . import keywords
+    method = keywords.canonical(method,_MAGNON_BAND_METHODS)
+    if method not in _MAGNON_BAND_METHODS:
+        raise ValueError("method must be one of %s, got %r"%(", ".join(
+            repr(m) for m in get_magnon_band_methods()),method))
+    return method
+
 
 def _mean_field_scf_result(scf,return_total_energy):
     """Shared tail for the get_*_mean_field_hamiltonian wrappers below:
@@ -247,6 +269,13 @@ class Hamiltonian():
         from . import conductivity
         return conductivity.optical_conductivity(h,**kwargs)
 
+    def get_dielectric_function(h,**kwargs):
+        """Relative dielectric tensor epsilon_ab(w) = eps_inf delta_ab +
+        i sigma_ab(w)/(epsilon_0 w) from the optical conductivity (any
+        integration=, "kpm" included), see conductivity.dielectric_function"""
+        from . import conductivity
+        return conductivity.dielectric_function(h,**kwargs)
+
     def get_dc_conductivity(h,**kwargs):
         """DC conductivity tensor of a large sparse Hamiltonian by the
         Kubo-Bastin formula with a Chebyshev double expansion, including
@@ -358,7 +387,8 @@ class Hamiltonian():
 
     def get_bkt_temperature(h,**kwargs):
         """Berezinskii-Kosterlitz-Thouless temperature of a 2d BdG
-        Hamiltonian, from the superfluid weight"""
+        Hamiltonian, from the superfluid weight. memory= is the budget in
+        GB (default 2) for the k-points kept during the bisection"""
         from . import superfluid
         return superfluid.bkt_temperature(h,**kwargs)
 
@@ -379,6 +409,12 @@ class Hamiltonian():
     def get_chi(self,**kwargs):
         from . import chi
         return chi.chiAB_trace(self,**kwargs)
+    def get_kpm_chi(self,**kwargs):
+        """Dynamical response chi_AB(q,w) of the total operators A and B
+        from a Chebyshev double expansion, for large sparse Hamiltonians,
+        with the sign and gauge of get_chi, see chitk/kpmchi.py"""
+        from .chitk.kpmchi import kpm_chi
+        return kpm_chi(self,**kwargs)
     def get_spinchi_ladder(self,**kwargs):
         """Spin-spin response function with ladder operators.
 
@@ -454,17 +490,10 @@ class Hamiltonian():
         the mean field was converged on, and by default a gapped reference -- pass metal=True for an
         itinerant magnet, which decides the occupied and empty sets per
         k-point instead. See bsetk.spinflip.magnon_bands_tdhf."""
-        if method=="tdhf":
-            from . import bse
-            return bse.magnon_bands_tdhf(self,**kwargs)
-        if method=="pair":
-            from . import chi
-            return chi.pair_magnon_bands(self,**kwargs)
-        if method!="rpa":
-            raise ValueError("method must be 'rpa', 'tdhf' or 'pair', got "
-                    "%r"%(method,))
-        from . import chi
-        return chi.magnon_bands(self,**kwargs)
+        import importlib
+        module,name = _MAGNON_BAND_METHODS[magnon_band_method(method)]
+        module = importlib.import_module("."+module,__package__)
+        return getattr(module,name)(self,**kwargs)
     def get_transverse_spinchi(self,**kwargs):
         """Transverse (S+/S-) spin response computed in the basis of the
         interaction's PAIR index rather than of sites, which is what lets
@@ -476,7 +505,7 @@ class Hamiltonian():
         from . import chi
         return chi.transverse_spinchi(self,**kwargs)
     def get_magnon_energies(self,**kwargs):
-        """Return the magnon energies at a single momentum Q, from the
+        """Return the magnon energies at a single momentum q, from the
         spin-flip channel of the Bethe-Salpeter equation, see
         bsetk.spinflip.magnon_energies"""
         from . import bse
@@ -487,6 +516,14 @@ class Hamiltonian():
         of Q; see bsetk/topology.py (magnon_chern and mode_chern)"""
         from . import bse
         return bse.magnon_chern(self,**kwargs)
+    def get_magnon_thermal_hall(self,**kwargs):
+        """Return the thermal Hall conductivity kappa_xy of the magnons of
+        time-dependent Hartree-Fock on this magnetic mean field, at the
+        temperatures T, with the curvature of the Casida metric and the
+        magnon at the center of the electron-hole pair; see
+        bsetk/thermalhall.py (magnon_thermal_hall)"""
+        from . import bse
+        return bse.magnon_thermal_hall(self,**kwargs)
     def get_goldstone_residual(self,**kwargs):
         """Return how far this magnetic mean field is from having a
         zero-energy magnon at Q=0, as the Goldstone theorem requires of
@@ -566,10 +603,6 @@ class Hamiltonian():
     def get_hopping_dict(self):
         """Return the dictionary with the hoppings"""
         return multicell.get_hopping_dict(self)
-
-    def get_multihopping(self):
-        out = multicell.get_hopping_dict(self)
-        return multicell.MultiHopping(out) # return the object
 
     def set_multihopping(self,mh):
         """Set a multihopping as the Hamiltonian"""
@@ -762,7 +795,9 @@ class Hamiltonian():
       number, or one per direction), or along the rows of an integer
       matrix M, A_supercell = M A, for any M (htk.supercell.matrix_supercell).
       M is 3x3, or dxd on a d-dimensional lattice, padded with 1 along
-      the missing directions"""
+      the missing directions. A non-integer factor in 2d, np.sqrt(7), is
+      the cell of that many unit cells that the geometry method picks
+      (htk.supercell.volume_supercell)"""
       # the contract is a new Hamiltonian, so the no-op cases return a copy
       # and never an alias of self, which the caller would then mutate
       if nsuper is None: return self.copy() # do nothing
@@ -783,17 +818,24 @@ class Hamiltonian():
       # dimensionality here: multicell.supercell_hamiltonian unpacks three
       # of them, while the geometry only reads the first `dimensionality`
       ns = normalize_nsuper(self,ns)
+      if np.max(np.abs(np.array(ns,dtype=float)-np.round(ns)))>1e-5:
+          from .htk.supercell import volume_supercell # e.g. np.sqrt(7)
+          return volume_supercell(self,ns,**kwargs)
       return multicell.supercell_hamiltonian(self,nsuper=ns,**kwargs)
     def supercell(self,*args,**kwargs):
       return self.get_supercell(*args,**kwargs)
-    def get_ultracell(self,hs,emax=None,window=None,rebuild_basis=False):
+    def get_ultracell(self,hs,emax=None,window=None,rebuild_basis=False,
+            onsite=None,exchange=None):
       """The supercell hs of this unit cell, with any modulation added to
       it, solved in the Bloch states of this unit cell with energy up to
       emax, or in the window=(emin,emax) with the states below emin frozen
-      (the ultra long-range method); see ultracell.Ultracell"""
+      (the ultra long-range method). With the size of the supercell in
+      place of hs, the modulation is onsite= and exchange=, functions of
+      position kept as their harmonics, and the supercell is never built;
+      see ultracell.Ultracell"""
       from .ultracell import Ultracell
       return Ultracell(self,hs,emax=emax,window=window,
-              rebuild_basis=rebuild_basis)
+              rebuild_basis=rebuild_basis,onsite=onsite,exchange=exchange)
     def set_finite_system(self,**kwargs):
       """ Transforms the system into a finite system"""
       return set_finite_system(self,**kwargs) 
@@ -915,6 +957,9 @@ class Hamiltonian():
         if not self.is_multicell: 
             self.turn_multicell()
             #raise # this may not work for multicell
+        # the term in the sparsity of this Hamiltonian, unless asked: the
+        # builder's own default mixed dense blocks into a sparse one
+        kwargs.setdefault("is_sparse",self.is_sparse)
         h = self.geometry.get_hamiltonian(has_spin=self.has_spin,
                 is_multicell=self.is_multicell,
                 mgenerator=fm,**kwargs) # generate a new Hamiltonian
@@ -951,6 +996,11 @@ class Hamiltonian():
     @get_docstring(VJinteraction)
     def get_mean_field_hamiltonian(self,return_total_energy=False,
             integration="ed",**kwargs):
+        from . import keywords
+        from .scftk import densitydensity, spinspin
+        integration = keywords.canonical(integration, # in any case
+                densitydensity.get_integration_names()
+                +list(spinspin._INTEGRATIONS))
         if self.has_spin and integration in ("ed","kpm","ultracell"):
             scf = VJinteraction(self,integration=integration,**kwargs)
         else:
@@ -1110,10 +1160,18 @@ class Hamiltonian():
         crystalfield.hartree(self,v=v,**kwargs) 
     def add_peierls(self,mag_field,**kwargs):
         """
-        Add magnetic field
+        Add an out-of-plane magnetic field, in flux quanta per unit area.
+        A field whose gauge is not periodic on the lattice of the
+        Hamiltonian raises ValueError; h.add_periodic_peierls(nphi) puts
+        any integer number of flux quanta through a periodic 2d cell
         """
         from .peierls import add_peierls
         add_peierls(self,mag_field=mag_field,**kwargs)
+    def add_periodic_peierls(self,nphi):
+        """Add an out-of-plane field of nphi flux quanta through the unit
+        cell, in a gauge periodic for any integer nphi, see peierls.py"""
+        from .peierls import add_periodic_peierls
+        add_periodic_peierls(self,nphi)
     def add_orbital_magnetic_field(self,*args,**kwargs):
         self.add_peierls(*args,**kwargs)
     def add_inplane_bfield(self,**kwargs):
@@ -1192,16 +1250,13 @@ class Hamiltonian():
             # one Brillouin-zone sweep for the three components, rather
             # than one per component: spectrum.ev takes a list of
             # operators and shares the diagonalization between them
-            nsites = len(self.geometry.r) # number of sites
-            idx = [operators.index(self,n=[i]) for i in range(nsites)]
             ops = []
             for name in ["sx","sy","sz"]:
                 op = self.get_operator(name) # spin operator
                 # counted once on a Nambu Hamiltonian, as in get_vev
                 op = operators.vev_operator(self,op)
-                ops += [(o*op).get_matrix() for o in idx]
-            out = spectrum.ev(self,operator=ops,**kwargs).real
-            mx,my,mz = out[:nsites],out[nsites:2*nsites],out[2*nsites:]
+                ops.append(op.get_matrix())
+            mx,my,mz = spectrum.site_ev(self,operator=ops,**kwargs)
         else:
             raise ValueError("unknown magnetization mode '"+str(mode)
               +"', expected 'field' (the magnetic term in the Hamiltonian) "
@@ -1224,7 +1279,6 @@ class Hamiltonian():
         share of get_single_vev("spair") on each site. The electron-sector
         restriction this used to apply made every pairing operator zero.
         """
-        n = len(self.geometry.r) # number of sites
         op = self.get_operator(operator) # get an operator
         op = operators.vev_operator(self,op) # counted once, see above
         if op is not None and op.matrix is None:
@@ -1235,22 +1289,23 @@ class Hamiltonian():
             # matrix (see vev.kresolved_orbital_vev)
             from .vev import kresolved_orbital_vev
             return self.full2profile(kresolved_orbital_vev(self,op,**kwargs))
-        ops = [operators.index(self,n=[i]) for i in range(n)]
-        if op is not None:
-          ops = [(o*op).get_matrix() for o in ops] # define operators
-        else:
-          ops = [o.get_matrix() for o in ops] # define operators
-        return spectrum.ev(self,operator=ops,**kwargs).real
+        if op is not None: op = op.get_matrix()
+        return spectrum.site_ev(self,operator=op,**kwargs)[0]
     # for backwards compatibility
     def compute_vev(self,operator=None,**kwargs):
         return self.get_vev(operator=operator,**kwargs)
-    def get_1dh(self,k=[0.0]):
-        """Return a 1d Hamiltonian"""
+    def get_1dh(self,k=0.0):
+        """Return the 1d Hamiltonian along a2 at the momentum k along a1,
+        a number or a one-element list"""
         if self.is_multicell: # not implemented
             self = self.get_no_multicell() # return the no multicell Hamiltonian
         if not self.dimensionality==2:
             raise NotImplementedError("get_1dh takes a 2d Hamiltonian, and "
                     "returns the 1d one at a fixed transverse momentum")
+        # the momentum as a 3-vector, zero along the chain: a one-element
+        # list, the old default, did not reach the 2d Bloch phase
+        k = np.array(k,dtype=float).reshape(-1)
+        k = np.concatenate([k,np.zeros(max(3-len(k),0))])
         intra,inter = kchain(self,k=k) # generate intra and inter
         hout = self.copy() # copy the Hamiltonian
         hout.intra = intra # store
@@ -1420,7 +1475,10 @@ def normalize_nsuper(h,nsuper):
                   "direction "+str(i)+", but this Hamiltonian is "
                   +str(h.dimensionality)+"-dimensional; only its first "
                   +str(h.dimensionality)+" components may differ from 1")
-  return ns
+  # a whole number given as a float, 7.0 or np.sqrt(49), is that integer;
+  # a non-integer factor, np.sqrt(7), is kept for the volume supercell
+  from .supercell import is_whole
+  return [int(round(n)) if is_whole(n) else n for n in ns]
 
 
 def print_hamiltonian(h):

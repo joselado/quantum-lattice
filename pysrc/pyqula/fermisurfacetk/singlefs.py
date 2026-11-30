@@ -1,17 +1,21 @@
 from .. import filewrite
+from .. import keywords
+
+# how the spectral weight is computed (mode=) and sampled (backend=)
+_FS_MODES = ("full","eigen","lowest","det")
+_FS_BACKENDS = ("grid","qtci")
 import numpy as np
 from .. import algebra
 from .. import parallel
 import scipy.sparse.linalg as slg
 
-arpack_tol = 1e-5
-arpack_maxiter = 10000
 
+@keywords.renamed_keywords(info='verbose')
 def fermi_surface(h,write=None,output_file="FERMI_MAP.OUT",
                     e=0.0,nk=50,nsuper=1,reciprocal=True,
                     k0 = np.array([0.,0.]),
                     delta=None,refine_delta=1.0,operator=None,
-                    mode='eigen',num_waves=10,info=False,
+                    mode='eigen',num_waves=10,verbose=False,
                     primal_mesh=False,
                     backend="grid",tolerance=1e-3,**qtci_kwargs):
     """Calculates the Fermi surface of a 2d system.
@@ -39,6 +43,9 @@ def fermi_surface(h,write=None,output_file="FERMI_MAP.OUT",
     operator="unfold" this is the unfolded Fermi surface on the same mesh,
     in the same coordinates, as the primal cell's own, for any supercell
     matrix M."""
+    info = verbose # print the progress
+    backend = keywords.canonical(backend,_FS_BACKENDS) # any case
+    mode = keywords.canonical(mode,_FS_MODES) # any case
     write = filewrite.resolve(write,True) # the call, else the global switch
     operator = h.get_operator(operator) # get the operator
     if operator is not None: # operator given
@@ -101,9 +108,8 @@ def fermi_surface(h,write=None,output_file="FERMI_MAP.OUT",
                 # operator branch below, rather than raise inside scipy
                 es = algebra.eigvalsh(hk)
                 return np.sum(delta/((e-es)**2+delta**2)) # return weight
-            es,waves = slg.eigsh(hk,k=num_waves,sigma=e,
-                    tol=arpack_tol,which="LM",
-                              maxiter = arpack_maxiter)
+            es = algebra.partial_eigh(hk,num_waves,sigma=e,
+                    return_eigenvectors=False) # whole degenerate levels
             return np.sum(delta/((e-es)**2+delta**2)) # return weight
         else: # using an operator
             htmp = h.copy() # make a dummy copy
@@ -124,8 +130,8 @@ def fermi_surface(h,write=None,output_file="FERMI_MAP.OUT",
                 return 1./(np.abs(algebra.det(hk0))+delta)
 
     else: # unrecognized mode
-        raise ValueError("unknown mode; the Fermi surface accepts 'full', "
-                "'eigen', 'lowest' and 'det'")
+        raise ValueError("unknown mode "+repr(mode)+"; the Fermi surface "
+                "accepts "+", ".join(repr(m) for m in _FS_MODES))
   
   ##############################################
   

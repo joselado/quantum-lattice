@@ -137,8 +137,15 @@ Frenkel model of the exciton tests (C = -1, |Y|/|X| = 0.10) and on the two
 bound magnons of the Lieb ferrimagnet (+1 and -1). The bosonic Berry
 curvature of the magnon thermal Hall effect (arXiv:1106.1987,
 arXiv:1204.3349) is written in the metric diag(1,-1), which is why the
-fluxes take metric=; whether the fluxes of the electron convention are the
-curvature that enters a thermal Hall conductivity is not settled here.
+fluxes take metric=. The fluxes returned here, those of the electron
+convention with every orbital at the origin of its cell, are not the
+curvature of a thermal Hall conductivity: that one is in the Casida
+metric with the orbitals at their positions and, by default, the magnon
+at the center of its pair, bsetk/thermalhall.py, which re-gauges these same
+lifted states. At strong coupling it approaches the spin waves of the
+local moments in the electron, hole and center conventions alike, while
+these fluxes, with the orbitals at the origin of the cell, do not when no
+site has a rotation axis.
 
 An unstable reference. When the interaction binds an exciton below zero
 energy, the resonant block A has a negative eigenvalue, and the positive
@@ -169,6 +176,7 @@ avoid Q=0 with shift=. A ferrimagnet and a ferromagnet have a regular
 zero mode, of norm proportional to the net moment (measured: the Lieb
 ferrimagnet with no field returns a state at Q=0)."""
 
+from .. import keywords
 import numpy as np
 
 from .. import parallel
@@ -187,6 +195,7 @@ def get_metric_names():
 
 def _check_metric(metric):
     if metric is None: return "euclidean"
+    metric = keywords.canonical(metric, _metrics) # any case
     if metric not in _metrics:
         raise ValueError("metric must be None or one of %s, got %r"%(
             ", ".join(repr(m) for m in get_metric_names()), metric))
@@ -318,8 +327,8 @@ def _group(es, bands, what, norms=None):
 
 def _exciton_modes(h, Q, bands, kwargs):
     """Solve the BSE at Q and lift the group of excitons"""
-    from .solve import BSE
-    solver = kwargs.get("solver", "dense")
+    from .solve import BSE, check_solver
+    solver = check_solver(kwargs.get("solver", "dense")) # any case
     if solver != "dense":
         raise NotImplementedError("the exciton Chern number is built on "
             "solver='dense' only, got solver=%r: the iterative solver gives "
@@ -403,6 +412,7 @@ def get_mode_names():
 
 
 def _mode(mode):
+    mode = keywords.canonical(mode,_MODES) # any case
     if mode not in _MODES:
         raise ValueError("unknown mode %r of a collective mode; the accepted "
             "ones are %s"%(mode, ", ".join(repr(m) for m in get_mode_names())))
@@ -485,9 +495,11 @@ def mode_berry_fluxes(h, mode="exciton", bands=(0,), nq=plaquette.NQ,
     The fluxes are those of the electron convention (module docstring);
     metric="casida" gives them in the Casida metric diag(1,-1), the metric
     the bosonic Berry curvature of a thermal Hall conductivity is written
-    in (whether these fluxes are that curvature is not settled, module
-    docstring). The other arguments are those of mode_chern. The modes are
-    solved once per point of the mesh."""
+    in. These fluxes put every orbital at the origin of its cell and the
+    mode at the electron; the curvature of the thermal Hall conductivity is
+    the one of bsetk/thermalhall.py (module docstring). The other arguments
+    are those of mode_chern. The modes are solved once per point of the
+    mesh."""
     modes_at, what = _mode(mode)
     plaquette.require_2d(h, what)
     _check_metric(metric)

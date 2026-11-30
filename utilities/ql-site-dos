@@ -42,7 +42,7 @@ parser.add_argument("--kpm", default="False",
         help="Use KPM instead of exact diagonalization (large systems)")
 args = parser.parse_args()
 
-use_kpm = args.kpm == "True"
+dos_mode = "KPM" if args.kpm == "True" else "ED"
 delta = args.delta or 1e-3 # avoid a division by zero below
 h = hamiltonians.load(args.hamiltonian)
 
@@ -80,7 +80,7 @@ def compute_dos(indices):
     op = operators.Operator(op_matrix)
     energies = np.linspace(-args.ewindow,args.ewindow,int(args.ewindow/delta*5))
     return dos.dos(h,delta=delta,nk=args.nk,energies=energies,
-            use_kpm=use_kpm,operator=op)
+            mode=dos_mode,operator=op)
 
 
 def redraw_selection():

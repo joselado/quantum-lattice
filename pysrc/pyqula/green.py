@@ -197,6 +197,25 @@ def gauss_inverse(m,i=0,j=0,test=False):
 
 
 
+def diagonal_blocks(m):
+    """Every diagonal block of the inverse of the block-tridiagonal m, as a
+    list (algebratk.gaussinv.diagonal_blocks, two sweeps in all)"""
+    if mode_block_inverse=="gauss":
+        from .algebratk.gaussinv import diagonal_blocks as dblocks
+        return dblocks(m)
+    else: return [gauss_inverse(m,i=ii,j=ii) for ii in range(len(m))]
+
+
+def corner_blocks(m):
+    """(G_00, G_0N, G_N0, G_NN) of the inverse of the block-tridiagonal m
+    (algebratk.gaussinv.corner_blocks, one sweep in all)"""
+    if mode_block_inverse=="gauss":
+        from .algebratk.gaussinv import corner_blocks as cblocks
+        return cblocks(m)
+    else: return tuple(gauss_inverse(m,i=i,j=j)
+                       for (i,j) in [(0,0),(0,-1),(-1,0),(-1,-1)])
+
+
 def block_inverse(m,i=0,j=0):
     """ Calculate a certain element of the inverse of a block matrix
     using full inversion of the matrix. Very demanding for large systems."""
@@ -369,17 +388,12 @@ def supercell_selfenergy(h,e=0.0,delta=1e-3,nk=100,nsuper=[1,1],
               mode=gf_mode,gtype=gtype)
   if gtype!="bulk": raise NotImplementedError("supercell_selfenergy only implemented for gtype='bulk'")
   if h.dimensionality>2: raise NotImplementedError("supercell_selfenergy only implemented for dimensionality<=2")
-  try:   # if two number given
-    nsuper1 = nsuper[0]
-    nsuper2 = nsuper[1]
-  except: # if only one number given
-    nsuper1 = nsuper
-    nsuper2 = nsuper
-#  print("Supercell",nsuper1,"x",nsuper2)
   ez = e + 1j*delta # create complex energy
-  from . import dyson
-  g = dyson.dyson(h,[nsuper1,nsuper2],nk,ez)
-  g = np.array(g) # convert to array
+  # the decimation of the unit cell, propagated over the supercell, on the
+  # k-mesh of the single cell (greentk/supercell.py). The k-sum over the
+  # whole zone it replaces was far from converged at small delta
+  from .greentk.supercell import supercell_green
+  g = supercell_green(h,nsuper,energy=e,delta=delta,nk=nk,mode=gf_mode)
   # create hamiltonian of the supercell
   from .embedding import onsite_supercell
   intrasuper = onsite_supercell(h,nsuper)

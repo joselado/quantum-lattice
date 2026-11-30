@@ -223,6 +223,7 @@
 #   * symmetry and positive semi-definiteness of the tensor;
 #   * the BKT self-consistency T = (pi/8) D_s(T).
 import numpy as np
+from .. import keywords
 
 from .. import algebra
 from ..kpointstk.kmesh import kmesh
@@ -475,14 +476,35 @@ def superfluid_weight_finite_difference(h,nk=20,T=0.0,dQ=1e-3,ks=None,
 # the analytic (Kubo) route -- primary result
 # ---------------------------------------------------------------------------
 
-def _superfluid_weight_at(es,ws,A,B,T,nd):
-    """Per-k-point Kubo contribution, given the BdG spectrum/eigenvectors at
-    that k and the twist operators A_a, B_ab.  Returns the paramagnetic and
-    diamagnetic pieces separately (their sum, halved, is the contribution to
-    D_s -- see the module docstring for the 1/2)."""
-    W = _divided_difference(es,es,T)
+def _kubo_ingredients(ops,k):
+    """The temperature-independent part of the Kubo formula at one k-point:
+    the BdG spectrum es, the currents in the eigenbasis w^dag A_a w, and
+    the diagonal of w^dag B_ab w for a<=b. Only the Fermi factors that
+    multiply them depend on T, so a sweep in temperature at a frozen gap
+    diagonalizes every k-point once."""
+    (es,ws) = algebra.eigh(ops.hk(k))
+    (Arot,Bdiag) = _eigenbasis_currents(ws,ops.A(k),ops.B(k))
+    return es,Arot,Bdiag
+
+
+def _eigenbasis_currents(ws,A,B):
+    """The current operators A_a in the eigenbasis ws, w^dag A_a w, and
+    the diagonal of w^dag B_ab w for a<=b"""
     wsc = np.conjugate(ws)
     Arot = [wsc.T@a@ws for a in A]
+    # diag(w^dag B w), as one gemm and a reduction: a three-operand
+    # einsum gets no BLAS dispatch and runs as a scalar triple loop
+    Bdiag = {(a,b): np.sum(wsc*(B[(a,b)]@ws),axis=0)
+                for (a,b) in B if a<=b}
+    return Arot,Bdiag
+
+
+def _superfluid_weight_at(es,Arot,Bdiag,T,nd):
+    """Per-k-point Kubo contribution at temperature T, from the
+    ingredients of _kubo_ingredients.  Returns the paramagnetic and
+    diamagnetic pieces separately (their sum, halved, is the contribution
+    to D_s -- see the module docstring for the 1/2)."""
+    W = _divided_difference(es,es,T)
     para = np.zeros((nd,nd))
     for a in range(nd):
         for b in range(a,nd):
@@ -490,13 +512,50 @@ def _superfluid_weight_at(es,ws,A,B,T,nd):
             para[a,b] = v ; para[b,a] = v
     nf = _fermi(es,T)
     dia = np.zeros((nd,nd))
-    for (a,b) in B:
-        if a>b: continue
-        # diag(w^dag B w), as one gemm and a reduction: a three-operand
-        # einsum gets no BLAS dispatch and runs as a scalar triple loop
-        v = np.sum(nf*np.sum(wsc*(B[(a,b)]@ws),axis=0)).real
+    for (a,b) in Bdiag:
+        v = np.sum(nf*Bdiag[(a,b)]).real
         dia[a,b] = v ; dia[b,a] = v
     return para,dia
+
+
+def _ingredient_bytes(n,nd):
+    """Bytes _kubo_ingredients returns for one k-point of an n x n BdG
+    matrix and nd twist directions: the spectrum, nd rotated currents and
+    the nd(nd+1)/2 diagonals of the rotated B"""
+    return 8.*n + 16.*nd*n*n + 16.*n*nd*(nd+1)/2
+
+
+def superfluid_weight_function(h,nk=20,ks=None,gauge="atomic",memory=2.):
+    """The superfluid weight as a function of temperature, D(T), at the
+    pairing stored in h. Every k-point is diagonalized once here, and D(T)
+    only re-evaluates the Fermi factors.
+
+    Memory: per k-point the spectrum and dim matrices of the size of the
+    BdG Hamiltonian (_ingredient_bytes). Only the k-points that fit in
+    memory (GB) are kept; the others are diagonalized again at every
+    call of D(T), as superfluid_weight does, and memory=0 keeps none. The sum runs over ks in the
+    same order either way, so the result does not depend on the budget.
+    Keeping the eigenvectors alone would not bound the memory (in 2d they
+    are half of the ingredients), so the rest is recomputed instead."""
+    if not memory>=0.: raise ValueError("memory is the budget in GB of the "
+            "cached k-points and cannot be negative, got "+str(memory))
+    ops = TwistOperators(h,gauge=gauge)
+    if ks is None: ks = kmesh(ops.dim,nk=nk)
+    nd = len(ops.dirs)
+    per_k = _ingredient_bytes(ops.h.intra.shape[0],nd)
+    ncache = min(len(ks),int(memory*1e9//per_k)) # k-points kept
+    ingredients = [_kubo_ingredients(ops,k) for k in ks[:ncache]]
+    def D(T):
+        out = np.zeros((nd,nd))
+        for (es,Arot,Bdiag) in ingredients:
+            para,dia = _superfluid_weight_at(es,Arot,Bdiag,T,nd)
+            out = out + 0.5*(para+dia)
+        for k in ks[ncache:]: # beyond the budget, recomputed at this T
+            (es,Arot,Bdiag) = _kubo_ingredients(ops,k)
+            para,dia = _superfluid_weight_at(es,Arot,Bdiag,T,nd)
+            out = out + 0.5*(para+dia)
+        return out/(len(ks)*ops.volume)
+    return D
 
 
 def superfluid_weight(h,nk=20,T=0.0,ks=None,gauge="atomic"):
@@ -524,9 +583,9 @@ def superfluid_weight(h,nk=20,T=0.0,ks=None,gauge="atomic"):
     if ks is None: ks = kmesh(ops.dim,nk=nk)
     nd = len(ops.dirs)
     D = np.zeros((nd,nd))
-    for k in ks:
-        (es,ws) = algebra.eigh(ops.hk(k))
-        para,dia = _superfluid_weight_at(es,ws,ops.A(k),ops.B(k),T,nd)
+    for k in ks: # one k-point at a time, nothing is kept
+        (es,Arot,Bdiag) = _kubo_ingredients(ops,k)
+        para,dia = _superfluid_weight_at(es,Arot,Bdiag,T,nd)
         D = D + 0.5*(para+dia)
     return D/(len(ks)*ops.volume)
 
@@ -634,7 +693,8 @@ def _band_basis_quantities(ops,perm,k,tol):
     hb = ops.hk(k)[np.ix_(perm,perm)]
     A = [a[np.ix_(perm,perm)] for a in ops.A(k)]
     nd = len(ops.dirs)
-    Bd = {key: ops.B(k)[key][np.ix_(perm,perm)] for key in ops.B(k)}
+    Bk = ops.B(k) # once: each call runs one Bloch sum per key
+    Bd = {key: Bk[key][np.ix_(perm,perm)] for key in Bk}
     delta = _check_decomposition_assumptions(hb,A,list(Bd.values()),tol)
     nb = hb.shape[0]//2
     (es_n,W) = algebra.eigh(hb[0:nb,0:nb]) # normal-state bands
@@ -793,8 +853,9 @@ def _scalar_stiffness(D):
     return np.sqrt(d) if d>0. else 0.
 
 
-def bkt_temperature(h,nk=20,tmax=None,tol=1e-6,maxite=60,maxexpand=20,
-        **kwargs):
+@keywords.renamed_keywords(maxite='maxiter')
+def bkt_temperature(h,nk=20,tmax=None,tol=1e-6,maxiter=60,maxexpand=20,
+        memory=2.,**kwargs):
     """Berezinskii-Kosterlitz-Thouless temperature of a 2d BdG Hamiltonian,
     from the Nelson-Kosterlitz criterion
 
@@ -812,16 +873,25 @@ def bkt_temperature(h,nk=20,tmax=None,tol=1e-6,maxite=60,maxexpand=20,
     is still above the line at tmax (a tmax given too low, or a stiffness
     that rises with T on a coarse k-mesh) the bracket is doubled until it
     holds the crossing, rather than tmax being returned as if it were the
-    answer."""
+    answer.
+
+    memory is the budget in GB for the temperature-independent part of the
+    Kubo formula, kept for every k-point so that the bisection does not
+    diagonalize the mesh again at each temperature. The k-points that do
+    not fit are diagonalized again at every step: the result is the same,
+    only slower (about 10x with nothing kept). Per k-point the cache holds
+    about 32 n^2 bytes for an n x n BdG matrix."""
     if h.dimensionality!=2:
         raise NotImplementedError("the BKT temperature is only defined for "
                 "dimensionality 2")
     ks = kmesh(2,nk=nk)
+    # the gap is frozen, so every k-point is diagonalized once, not once
+    # per step of the bisection (4x faster on the honeycomb cell, 13x on
+    # an 18-site one), as long as the mesh fits in memory
+    stiffness = superfluid_weight_function(h,ks=ks,memory=memory,**kwargs)
     def f(T): # T - (pi/8) D_s(T), negative below T_BKT
-        return T - np.pi/8.*_scalar_stiffness(
-                superfluid_weight(h,ks=ks,T=T,**kwargs))
-    if tmax is None: tmax = np.pi/8.*_scalar_stiffness(
-            superfluid_weight(h,ks=ks,T=0.,**kwargs))
+        return T - np.pi/8.*_scalar_stiffness(stiffness(T))
+    if tmax is None: tmax = np.pi/8.*_scalar_stiffness(stiffness(0.))
     if tmax<=0.: return 0.0
     t0 = 0. # f(0) = -(pi/8) D_s(0) is never positive
     for i in range(maxexpand):
@@ -832,7 +902,7 @@ def bkt_temperature(h,nk=20,tmax=None,tol=1e-6,maxite=60,maxexpand=20,
                 "line T = (pi/8) D_s(T) at T="+str(tmax/2.)+", after doubling "
                 "the bracket "+str(maxexpand)+" times; pass a larger tmax")
     t1 = tmax
-    for i in range(maxite):
+    for i in range(maxiter):
         tm = (t0+t1)/2.
         if f(tm)>0.: t1 = tm
         else: t0 = tm

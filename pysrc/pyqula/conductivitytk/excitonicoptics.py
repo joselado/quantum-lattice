@@ -3,6 +3,7 @@
 # The physics, the units and the conventions are documented in the public
 # entry points of conductivity.py (excitonic_optical_conductivity and
 # excitonic_shg_conductivity); this module holds the machinery.
+from .. import keywords
 import numbers
 import numpy as np
 import numba
@@ -50,13 +51,14 @@ class _ChebyshevResolvent():
         from ..bsetk.solve import get_direct_interaction
         from ..bsetk.convolution import ConvolutionKernel
         from ..bsetk import chebyshev
+        from ..bsetk.gauge import check_gauge
         bad = sorted(k for k in bse_kwargs if k not in self._keys)
         if bad: raise TypeError("method='kpm' got unexpected keyword "
                 "argument(s) %s; it accepts %s"%(", ".join(bad),
                     ", ".join(self._keys)))
         kw = dict(bse_kwargs)
         V,kernel = kw.get("V"),kw.get("kernel","full")
-        gauge = kw.get("gauge","auto")
+        gauge = check_gauge(kw.get("gauge","auto"),auto=True) # any case
         if gauge=="auto": gauge = None # as in BSE, the result is exact in any gauge
         self.pairs = PairBasis(h,nk=nk,nv=kw.get("nv"),nc=kw.get("nc"),
                 gauge=gauge)
@@ -114,6 +116,7 @@ def _bse(h,nk,method,bse_kwargs):
         if key in bse_kwargs: raise ValueError("the excitonic response "
                 "fixes "+key+" (Q=0, tda=True, and the solver through "
                 "method=), it cannot be passed")
+    method = keywords.canonical(method,_methods) # any case
     if method not in _methods: raise ValueError("method must be one of "
             "%s, got %r"%(", ".join(repr(m) for m in get_methods()),method))
     if method!="kpm" and "kpm_prec" in bse_kwargs: raise TypeError(

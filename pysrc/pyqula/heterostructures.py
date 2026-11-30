@@ -24,7 +24,7 @@ class Heterostructure():
       self.scale_lc = 1.0 # scale coupling to the left lead
       self.is_sparse = False
       self.dimensionality = 1 # default is one dimensional
-      self.transparency = 1.0 # reference transparency (for kappa)
+      self.coupling = None # the c of set_coupling, the default T of get_kappa
       self.delta = 1e-4
       self.extra_delta_central = 0. # additional delta in the central region
       self.extra_delta_right = 0. # additional delta in the right region
@@ -157,10 +157,13 @@ class Heterostructure():
        out = copy(self) # shallow, the matrices are shared
        out.delta = delta # the only thing that changes
        return out
-    def set_coupling(self,c): 
-       """Coupling for kappa functionality"""
+    def set_coupling(self,c):
+       """Scale the coupling between the leads and the central part by c,
+       the coupling of get_kappa. It is recorded, and get_kappa uses it
+       when it is given no T, as LocalProbe.get_kappa uses its own T."""
        self.scale_lc = np.sqrt(c)
        self.scale_rc = np.sqrt(c)
+       self.coupling = c
     def setup_selfenergy_interpolation(self,es=np.linspace(-4.0,4.0,100),
              delta=0.0001,pristine=False):
         """Create the functions that interpolate the selfenergy"""
@@ -194,17 +197,21 @@ class Heterostructure():
         rebuilding it call by call. Accepts the same single-`energy`
         convention as the zero-temperature path (returning a scalar);
         pass `energies=[...]` explicitly for the batched multi-energy
-        result instead."""
-        if not temp:
-            from .transporttk.kappa import get_kappa_ratio
-            return get_kappa_ratio(self,**kwargs)
-        from .transporttk.kappa import get_kappa_finite_temperature_energies
-        single = "energies" not in kwargs
-        energy = kwargs.pop("energy",0.0) # always pop: an explicit energy
-        if single:                        # alongside energies must not be
-            kwargs["energies"] = [energy] # forwarded twice further down
-        out = get_kappa_finite_temperature_energies(self,temp=temp,**kwargs)
-        return out[0] if single else out
+        result instead.
+
+        `T` is the coupling the exponents are taken at. By default it is
+        the c of the last set_coupling(c), and 1e-2, the tunnelling
+        regime, on a junction that was never given one. It is not the
+        scale 1 such a junction is built with: at full coupling the
+        normal conductance saturates, its exponent goes to zero, and the
+        ratio is meaningless (2.000399 at T=1e-2 and 23.627934 at T=1 on
+        an N-S chain, Delta=0.1, bug_audit_10.md, finding 9). It used to
+        be 1e-2 whatever set_coupling gave."""
+        from .transporttk.kappa import get_kappa_ratio
+        if "T" not in kwargs:
+            c = getattr(self,"coupling",None) # None, never set
+            kwargs["T"] = 1e-2 if c is None else c
+        return get_kappa_ratio(self,temp=temp,**kwargs)
     def get_dc_current(self,voltage,**kwargs):
         """Floquet-Keldysh DC current (MAR/AC-Josephson) at a given bias
         voltage, following San-Jose, Cayao, Prada, Aguado, NJP 15, 075019
@@ -430,7 +437,14 @@ def create_leads_and_central_list(h_right,h_left,list_h_central,
     h_left = h_left.get_no_multicell()
     list_h_central = [h.get_no_multicell() for h in list_h_central]
     if len(list_h_central)==1: # only one central part
-      return create_leads_and_central(h_right,h_left,list_h_central[0])
+      ht = create_leads_and_central(h_right,h_left,list_h_central[0])
+      # the couplings to the leads, as in the case of several cells below
+      # (coupling only joins two central cells, so it plays no role here)
+      if right_coupling is not None: ht.right_coupling = right_coupling
+      if left_coupling is not None: ht.left_coupling = left_coupling
+      ht.right_coupling = ht.right_coupling*scale_right_coupling
+      ht.left_coupling = ht.left_coupling*scale_left_coupling
+      return ht
     ht = HTstructure(h_right) # create HTstructure
     ht.Hr = h_right.copy() # store
     ht.Hl = h_left.copy() # store
@@ -492,7 +506,8 @@ def eigenvalues(HT,numeig=10,effective=False,gf=None,full=False):
       effective_central_hamiltonian(HT,write=False)
     heff = HT.heff # store the list of list with central EFF ham
     import scipy.sparse.linalg as lg
-    eig,eigvec = lg.eigs(heff,k=numeig,which="LM",sigma=0.0)
+    from .algebratk import krylov
+    eig,eigvec = krylov.eigs(heff,numeig,sigma=0.0)
     return eig
 
   from scipy.sparse import csc_matrix,bmat
@@ -516,13 +531,16 @@ def eigenvalues(HT,numeig=10,effective=False,gf=None,full=False):
       intrasp[i+1][i] = intra[i+1][i]
   intrasp = bmat(intrasp) # create sparse matrix
   if effective:
-    evals,evecs = lg.eigs(intrasp,k=numeig,which="LM",sigma=0.0)
+    from .algebratk import krylov
+    evals,evecs = krylov.eigs(intrasp,numeig,sigma=0.0)
   if not effective:
     if full:  # full diagonalization
       from scipy.linalg import eigvalsh
       evals = eigvalsh(intrasp.todense())
     else:
-      evals,evecs = lg.eigsh(intrasp,k=numeig,which="LM",sigma=0.0)
+      from . import algebra
+      evals = algebra.partial_eigh(intrasp,numeig,sigma=0.0,
+              return_eigenvectors=False)
   return evals
 
 

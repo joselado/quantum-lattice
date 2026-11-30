@@ -22,7 +22,7 @@
 # exactly how densitydensity_jax.py scopes down relative to densitydensity.py:
 #  - normal-state (has_eh=False) mean field only, no anomalous/BdG part
 #  - dense exact diagonalization only (jax.numpy.linalg.eigh), no KPM/sparse
-#  - no constrains/callback_mf (needs concrete numpy arrays each iteration,
+#  - no constraints/callback_mf (needs concrete numpy arrays each iteration,
 #    incompatible with jax tracing -- same restriction densitydensity_jax.py's
 #    solver="newton"/"fsolve"/"newton_krylov" already have for Vinteraction)
 #  - a target filling is supported the same way densitydensity_jax.py does:
@@ -157,6 +157,8 @@
 # meant to have over newton_krylov, are natural follow-ups, not done here.
 from __future__ import annotations
 import functools
+from .oldnames import chemical_potential_names
+from .oldnames import mean_field_names
 import warnings
 import numpy as np
 import jax
@@ -315,8 +317,8 @@ def build_step_function_vj(hop0, vz, vx, vy, ks, dirs, dirs_all, T,
     Ry_j = jnp.asarray(Ry, dtype=jnp.complex128) if Ry is not None else None
     T_arr = jnp.asarray(T, dtype=jnp.float64)
     has_filling_target = n_occ_total is not None
-    n_occ_arr = jnp.asarray(n_occ_total if has_filling_target else 0,
-            dtype=jnp.int64)
+    n_occ_arr = jnp.asarray(n_occ_total if has_filling_target else 0.,
+            dtype=jnp.float64)
     core = _get_step_core_vj(tuple(dirs), tuple(dirs_all), n, vz_active,
             vx_active, vy_active, has_filling_target)
 
@@ -333,9 +335,11 @@ def build_step_function_vj(hop0, vz, vx, vy, ks, dirs, dirs_all, T,
 # use_jax=True route so both accept the same set.
 
 
-def generic_vjinteraction_jax(h0, vz, vx, vy, mf=None, nk=8, mu=0.0,
+@chemical_potential_names
+@mean_field_names
+def generic_vjinteraction_jax(h0, vz, vx, vy, mf=None, nk=8, fermi=0.0,
         vz_exchange=None, vd_reference=None,
-        filling=None, T=None, mix=None, maxerror=1e-5, maxite=2000,
+        filling=None, T=None, mix=None, tol=1e-5, maxiter=2000,
         solver="newton", verbose=0, gmres_tol=1e-6, gmres_restart=20,
         kick_steps=60):
     """JAX-differentiable analogue of spinspin._run_anisotropic_scf,
@@ -350,6 +354,8 @@ def generic_vjinteraction_jax(h0, vz, vx, vy, mf=None, nk=8, mu=0.0,
     # error_gradient), so a caller-tuned mix (e.g. carried over from the
     # numpy engine, where it always matters) would otherwise be silently
     # ignored with no signal at all
+    maxerror = tol # the convergence threshold of the loop
+    mu = fermi # the chemical potential, when filling is None
     warn_if_mix_unused(solver, mix)
     if T is None:
         T = default_T_jax
@@ -388,7 +394,7 @@ def generic_vjinteraction_jax(h0, vz, vx, vy, mf=None, nk=8, mu=0.0,
     ks = jnp.asarray(np.array(h1.geometry.get_kmesh(nk=nk)), dtype=jnp.float64)
 
     # pad each channel's interaction matrix to the full `dirs` union: a
-    # channel with a smaller key set than another (e.g. Jx1 nonzero, Jz set
+    # channel with a smaller key set than another (e.g. J1x nonzero, Jz set
     # to a different neighbor range) must still supply a (zero) matrix for
     # every direction get_mf_normal_jax is asked about -- see
     # build_step_function_vj's docstring. An inactive channel (vx_active/
@@ -418,8 +424,11 @@ def generic_vjinteraction_jax(h0, vz, vx, vy, mf=None, nk=8, mu=0.0,
     n_occ_total = None
     if filling is not None:
         n_tot = n * ks.shape[0]
-        n_occ_total = int(round(filling * n_tot))
-        n_occ_total = min(max(n_occ_total, 0), n_tot) # every state, or none
+        # not rounded: between two whole numbers of states the level at
+        # the Fermi energy is partly occupied, as in
+        # spectrum.get_fermi_energy_T
+        n_occ_total = float(filling * n_tot)
+        n_occ_total = min(max(n_occ_total, 0.), float(n_tot)) # every state, or none
 
     # not wrapped in an extra jax.jit: build_step_function_vj's returned
     # closure already dispatches into a cached, once-jitted core shared
@@ -441,7 +450,7 @@ def generic_vjinteraction_jax(h0, vz, vx, vy, mf=None, nk=8, mu=0.0,
     # such hook at all), so solve_scf's NotImplementedError branch for it
     # never triggers here.
     x, final_mu, ite, converged, dm, es, occ, residual = solve_scf(step_jit, x0, mu,
-            dirs, n, solver, maxite, maxerror, mix, verbose, gmres_tol,
+            dirs, n, solver, maxiter, maxerror, mix, verbose, gmres_tol,
             gmres_restart, kick_steps=kick_steps)
     mf_final = unflatten_mf(x, dirs, n)
     dm_np = {d: np.asarray(dm[d]) for d in dirs}
@@ -520,9 +529,9 @@ def generic_vjinteraction_jax(h0, vz, vx, vy, mf=None, nk=8, mu=0.0,
     scf.converged = bool(converged)
     if not scf.converged:
         # unconditional (not gated on verbose), matching the numpy engine's
-        # own "No convergence has been reached..." print -- maxite here is
+        # own "No convergence has been reached..." print -- maxiter here is
         # 2000 by default under use_jax=True, and also when the caller
-        # passed maxite=None (no limit on the numpy engine), so this tells
+        # passed maxiter=None (no limit on the numpy engine), so this tells
         # a direct caller of the engine that the jax engine gave up early
         # (the get_*_mean_field_hamiltonian wrappers raise on top of it)
         print("No convergence has been reached in", ite,
@@ -539,14 +548,16 @@ def generic_vjinteraction_jax(h0, vz, vx, vy, mf=None, nk=8, mu=0.0,
     return scf
 
 
+@chemical_potential_names
+@mean_field_names
 def VJinteraction_jax(h0, V1=0.0, V2=0.0, V3=0.0, U=0.0, Vr=None,
         J1=0.0, J2=0.0, J3=0.0, Jr=None, J1x=0.0, J1y=0.0, J1z=0.0,
-        mf=None, filling=0.5, mu=None, nk=8, maxerror=1e-5, maxite=2000,
+        mf=None, filling=0.5, fermi=None, nk=8, tol=1e-5, maxiter=2000,
         T=None, mix=None, verbose=0, solver="newton",
         gmres_tol=1e-6, gmres_restart=20, kick_steps=60, rcut=None):
     """JAX drop-in for spinspin.VJinteraction (use_jax=True path) -- see the
     module docstring for the scope restriction relative to the full numpy
-    engine (normal-state only, dense ED, no constrains). Builds the same
+    engine (normal-state only, dense ED, no constraints). Builds the same
     vz/vx/vy interaction matrices as the numpy VJinteraction
     (spinspin._build_v/_build_density_v, vd folded into vz for has_eh=False)
     and solves the resulting SCF fixed point with a JAX-derivative-based
@@ -558,6 +569,8 @@ def VJinteraction_jax(h0, V1=0.0, V2=0.0, V3=0.0, U=0.0, Vr=None,
     "solver='error_gradient'" section for why this (residual-norm
     minimization), and not minimizing the physical free energy directly, is
     what it does."""
+    maxerror = tol # the convergence threshold of the loop
+    mu = fermi # the fixed chemical potential, None finds it from filling
     if not h0.has_spin:
         return NotImplemented  # only for spinful systems, same as VJinteraction
     if h0.has_eh:
@@ -565,10 +578,10 @@ def VJinteraction_jax(h0, V1=0.0, V2=0.0, V3=0.0, U=0.0, Vr=None,
                 "support the anomalous/BdG mean field yet; use the default "
                 "(numpy) engine")
     if mu is None and filling is None:
-        raise ValueError("VJinteraction's use_jax=True needs either mu "
+        raise ValueError("VJinteraction's use_jax=True needs either fermi "
                 "(a fixed chemical potential) or filling (a target filling, "
                 "resolved to a mu internally each SCF step) -- got both "
-                "None, which would silently run a mu=0.0 calculation "
+                "None, which would silently run a fermi=0.0 calculation "
                 "instead of raising, if not caught here")
     h1 = h0.get_multicell().get_dense()
     nd = h1.geometry.neighbor_distances()  # shared by all three _build_*_v calls
@@ -580,13 +593,13 @@ def VJinteraction_jax(h0, V1=0.0, V2=0.0, V3=0.0, U=0.0, Vr=None,
     vd_reference = vd  # part, for h.Vchannels -- see generic_vjinteraction_jax
     vz = (MultiHopping(vz) + MultiHopping(vd)).get_dict()  # fold density-density in
 
-    kwargs = dict(mf=mf, nk=nk, T=T, mix=mix, maxerror=maxerror, maxite=maxite,
+    kwargs = dict(mf=mf, nk=nk, T=T, mix=mix, tol=maxerror, maxiter=maxiter,
             solver=solver, verbose=verbose, gmres_tol=gmres_tol,
             gmres_restart=gmres_restart, kick_steps=kick_steps,
             vz_exchange=vz_exchange, vd_reference=vd_reference)
     if mu is not None:
-        return generic_vjinteraction_jax(h1, vz, vx, vy, mu=mu, filling=None,
+        return generic_vjinteraction_jax(h1, vz, vx, vy, fermi=mu, filling=None,
                 **kwargs)
     else:
-        return generic_vjinteraction_jax(h1, vz, vx, vy, mu=0.0,
+        return generic_vjinteraction_jax(h1, vz, vx, vy, fermi=0.0,
                 filling=filling, **kwargs)

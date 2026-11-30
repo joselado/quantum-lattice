@@ -43,16 +43,20 @@ def multilayer_graphene(l=[0],real=False,**kwargs):
 
 
 def flux2d(g,n=1,m=1):
-    """Return a Hamiltonian with a certain commensurate flux per unit cell"""
+    """Return a Hamiltonian with m flux quanta through a supercell of n
+    rectangular cells of the 2d lattice g, stacked along a2
+
+    The field is uniform and the Bloch Hamiltonian periodic for any integer
+    m (h.add_periodic_peierls). It used to pass B = 2 pi m/(a2)_y to
+    add_peierls, a field whose gauge is not periodic on the cell, so H(k)
+    was not Hermitian"""
     from . import sculpt
     from . import supercell
     g = supercell.target_angle(g,0.5) # target a orthogonal cell
     g = sculpt.rotate_a2b(g,g.a1,np.array([1.,0.,0.])) # set in the x direction
     g = g.supercell([1,n,1])
     h = g.get_hamiltonian(has_spin=False)
-    r = np.array([0.,1.,0.])
-    dr = g.a2.dot(r) # distance
-    h.add_peierls(m*2.*np.pi/dr)
+    h.add_periodic_peierls(m)
     return h
 
 
@@ -246,28 +250,24 @@ def TMDC_MX2(soc=0.0,cdw=0.0,g=None,tij=[1.0],
 
 
 def triangular_pi_flux(g=None,**kwargs):
-    """Return a pi-flux Hamiltonian"""
+    """Return the pi-flux Hamiltonian of the triangular lattice: zero flux
+    through the up triangles and pi through the down ones, so pi through
+    each primitive cell, on a cell of two sites. Both fluxes are invariant
+    under time reversal, and the two bands touch at two Dirac points at
+    zero energy.
+
+    The hoppings of phase_C3 carry phases of +-pi/2 that put -pi/2 and
+    +pi/2 through the two kinds of triangle; a uniform field of one flux
+    quantum through the two-site cell, pi/2 per triangle, brings them to 0
+    and pi. The hoppings are complex in this gauge, the fluxes are not."""
     if g is None: # no geometry given
         g = geometry.triangular_lattice() # geometry of a triangular lattice
     g = g.supercell((2,1)) # create a supercell with 2 atoms
     ft = specialhopping.phase_C3_matrix(g,phi=.5)
     h = g.get_hamiltonian(mgenerator=ft,is_multicell=True,**kwargs) # return the Hamiltonian
-    h.add_peierls(2*np.pi*1./np.sqrt(3.),gauge="Landau") # field
-    from . import gauge
-#    h = gauge.hamiltonian_gauge_transformation(h,[0.,0.25])
-#    return h
-    if not h.has_time_reversal_symmetry():
-        # has_time_reversal_symmetry asks whether the hoppings are real,
-        # which is a gauge dependent question. For the default triangular
-        # lattice the answer is not a gauge artifact: the spectrum itself
-        # is not symmetric under k -> -k, so the flux this construction
-        # puts through the triangles is not the pi the name promises, and
-        # choosing the right one is a physics decision rather than a repair
-        raise ValueError("the pi-flux Hamiltonian came out without "
-                "time-reversal symmetry: its hoppings are complex in this "
-                "gauge (for the default triangular lattice the spectrum is "
-                "not symmetric under k -> -k either, so the flux per "
-                "plaquette is neither 0 nor pi)")
+    # it used to call add_peierls(2*pi/sqrt(3)), a field 2 pi times too
+    # large whose gauge is not periodic on the cell
+    h.add_periodic_peierls(1) # pi/2 per triangle
     return h
 
 

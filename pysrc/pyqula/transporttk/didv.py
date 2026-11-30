@@ -64,17 +64,22 @@ def zero_T_didv_2D(self,energy=0.0,delta=None,nk=10,
         raise ValueError("zero_T_didv_2D is only for 2d junctions")
     # function to integrate
     print("Computing",energy)
-    f = lambda k: self.generate(k,self.scale_lc,self.scale_rc).didv(energy=energy,delta=delta,**kwargs)
+    # the generator already copies delta and the coupling scales
+    # (scale_lc, scale_rc) of this junction, see transporttk.builder
+    f = lambda k: self.generate(k).didv(energy=energy,delta=delta,**kwargs)
     if imode=="grid":
+        # periodic mesh without the endpoint, so the k-average is the mean
         out = pcall(f,np.linspace(0.,1.,nk,endpoint=False))
-        return np.trapezoid(out,dx=1./nk)
+        return np.mean(out)
     elif imode=="simpson":
         return simpson(f,eps=1e-4,xlim=[0.,1.])
     elif imode=="quad":
         return quad(f,0.,1.,epsrel=quadepsrel,limit=quadlimit)[0]
     else: 
         raise ValueError("unknown imode "+str(imode)+"; the accepted ones "
-                "are 'mesh', 'simpson' and 'quad'")
+                "are "+", ".join(map(repr,didv_2D_imodes)))
+
+didv_2D_imodes = ("grid","simpson","quad") # accepted by zero_T_didv_2D
 
 
 
@@ -355,6 +360,7 @@ def didv_kmap(self,kpath=None,energies=None,
                     "implemented for 2d junctions")
     if kpath is None: kpath = np.linspace(0.,1.,40)
     if energies is None: energies = np.linspace(-1.0,1.,40)
+    energies = np.array(energies) # a list is accepted too
     from ..parallel import pcall
     kout,eout,dout = [],[],[]
     ds = pcall(lambda k: [fun(k,e) for e in energies],kpath) # call in parallel
@@ -382,27 +388,43 @@ def didv_BdG(ht,energy=0.0,delta=None,component=None,**kwargs):
     # delta used to be declared here and never forwarded, unlike the
     # normal branch in didv above, so the broadening of a BdG junction
     # could only be set through its attribute
-    s = get_smatrix(ht,energy=energy,delta=delta,check=True) # get the smatrix
-    r1,r2 = s[0][0],s[1][1] # get the reflection matrices
-    get_eh = ht.get_eh_sector # function to read either electron or hole
-    # select the normal lead
-    # r1 is normal
-    r = ht.get_reflection_normal_lead(s) # return the reflection
-    ree = get_eh(r,i=0,j=0) # reflection e-e
-    reh = get_eh(r,i=0,j=1) # reflection e-h
-    Ree = np.trace(dagger(ree)@ree) # total e-e reflection 
-    Reh = np.trace(dagger(reh)@reh) # total e-h reflection 
-    if component is None: # return all the current
-        G = (ree.shape[0] - Ree + Reh).real # conductance
-    elif component=="electron":
-        G = (ree.shape[0] - Ree - Reh).real # electron conductance
-    elif component in ["hole","Andreev"]:
-        G = 2*Reh.real # hole conductance
-    else:
+    if component not in didv_BdG_components:
         raise ValueError("unknown component '"+str(component)+"' for the "
-                "BdG dIdV; the accepted ones are None (the full current), "
-                "'electron', and 'hole'/'Andreev'")
-    return G
+                "BdG dIdV; the accepted ones are "
+                +", ".join(map(repr,didv_BdG_components))
+                +" (None is the full current)")
+    s = get_smatrix(ht,energy=energy,delta=delta,check=True) # get the smatrix
+    Reh,Te = btk_probabilities(ht,s)
+    if component is None: return 2*Reh + Te # the full current
+    elif component=="electron": return Te # electron conductance
+    else: return 2*Reh # hole conductance
+
+didv_BdG_components = (None,"electron","hole","Andreev") # accepted by didv_BdG
+
+
+def btk_probabilities(ht,s):
+    """The Andreev reflection Reh = Tr(r_eh^dag r_eh) and the electron
+    transmission Te = Tr(t_e t_e^dag) of the electrons coming from the
+    normal lead of `ht`, given its scattering matrix `s`; the BTK
+    conductance is G = 2 Reh + Te.
+
+    By unitarity of S, Te = N - Ree - Reh, with N the number of electron
+    channels of the lead, which is how G = N - Ree + Reh used to be
+    computed. Deep in a gap G ~ T^4 then comes out of the cancellation of
+    terms of order one, and below about 1e-13 it was roundoff, which
+    doubled the exponent of kappa (bug_audit_10.md, finding 7). The two
+    terms here are each a sum of squares, with no cancellation. t_e are
+    the electron rows of the transmission into the normal lead: s[0][1]
+    when the normal lead is the left one, s[1][0] when it is the right
+    one; the electron components of a site are the first two of its four
+    Nambu ones."""
+    r = ht.get_reflection_normal_lead(s) # the reflection of the normal lead
+    t = s[0][1] if r is s[0][0] else s[1][0] # the transmission into it
+    reh = ht.get_eh_sector(r,i=0,j=1) # reflection e-h
+    te = np.asarray(t)[np.arange(t.shape[0])%4<2,:] # electron rows
+    Reh = np.sum(np.abs(reh)**2) # total e-h reflection
+    Te = np.sum(np.abs(te)**2) # total transmission of the electrons
+    return Reh,Te
 
 
 

@@ -1,6 +1,7 @@
 # library to perform embedding calculations
 from __future__ import print_function
 from . import filewrite
+from . import keywords
 
 from . import green
 from . import parallel
@@ -15,7 +16,18 @@ from .hamiltonians import Hamiltonian
 
 
 class Embedding():
-    """Define an embedding object"""
+    """Define an embedding object
+
+    gf_mode: the bulk Green's function, an attribute to set after
+        construction. "renormalization" in 1d (the exact decimation),
+        "adaptive" in 2d (the decimation along the second lattice vector
+        and an adaptive integral along the first), "triangle" in 3d (the
+        tetrahedra on an nk^3 mesh). In 2d, "renormalization" takes a
+        mesh of nk points along the first lattice vector instead, by
+        default tied to delta (resolve_nk); nk is read only there and with
+        "full". The density matrix of the default 2d mode, a contour
+        integral at complex energies, takes a mesh tied to the distance of
+        each point to the real axis (ContourGreen)."""
     def __init__(self,h,m=None,nsuper=None,selfenergy=None):
         self.H = h.copy() # Pristine Hamiltonian
         self.geometry = self.H.geometry
@@ -24,9 +36,18 @@ class Embedding():
         self.has_gf_generator = False
         self.has_spin = self.H.has_spin
         self.has_eh = self.H.has_eh
-        # mode for Green's functions: the renormalization selfenergy is
-        # built for 1d and 2d, and a 3d crystal takes the tetrahedra
+        # the per-object store that Hamiltonian has too: the mean-field
+        # loop of scftk/densitydensity.py copies it on every iteration
+        self.data = dict()
+        self.non_hermitian = False # the pristine crystal is Hermitian
+        # mode for Green's functions: in 1d the decimation is exact; in 2d
+        # the k-integral along the first lattice vector is adaptive, since
+        # the fixed mesh of "renormalization" has to resolve delta and the
+        # nk=100 it had by default was 11% off at delta=1e-2 and 59% at
+        # 1e-3 on a square metal (bug_audit_9.md #78); a 3d crystal takes
+        # the tetrahedra, whose error with nk does not grow as delta drops
         if self.dimensionality==3: self.gf_mode = "triangle"
+        elif self.dimensionality==2: self.gf_mode = "adaptive"
         else: self.gf_mode = "renormalization"
         self.boundary_embedding_generator = None
         self.mode = "bulk" # mode
@@ -60,11 +81,31 @@ class Embedding():
         else: self.m = h.intra.copy() # pristine one
     def get_gf(self,**kwargs):
         return get_gf(self,**kwargs)
-    def get_density_matrix(self,**kwargs):
+    def get_density_matrix(self,ds=None,T=None,**kwargs):
         """Return the density matrix of the embedded cell, in the index
         convention of Hamiltonian.get_density_matrix (see
-        embeddingtk.embedded.get_dm)"""
-        return get_dm(self,**kwargs)
+        embeddingtk.embedded.get_dm).
+
+        With ds, a list of lattice vectors, it returns the dictionary
+        {d: matrix} that the mean-field loops read, as
+        Hamiltonian.get_density_matrix(ds=...) does. The embedded cell
+        is a single cell, so only d=(0,0,0) exists. The density matrix is a
+        contour integral at zero temperature, so T is accepted for the
+        loops only when it is negligible."""
+        if T is not None and T>1e-4:
+            raise NotImplementedError("the density matrix of an embedded "
+                    "cell is a contour integral at zero temperature, so it "
+                    "takes no T=%g; use a temperature below 1e-4, as the "
+                    "default T=1e-7 of the mean-field loops is"%T)
+        source = contour_source(self) # the mesh of the contour in 2d
+        if ds is None: return get_dm(source,**kwargs)
+        ds = [tuple(d) for d in ds]
+        if any(d!=(0,0,0) for d in ds):
+            raise NotImplementedError("an embedded cell has only the "
+                    "density matrix of the cell itself, d=(0,0,0), so an "
+                    "interaction between cells is not available; got "
+                    "ds=%s"%(ds,))
+        return {(0,0,0): get_dm(source,**kwargs)}
     def get_ldos(self,**kwargs):
         return get_ldos(self,**kwargs)
     def ldos(self,**kwargs): 
@@ -102,7 +143,14 @@ class Embedding():
     def get_multicell(self): return self
 #    def turn_dense(self): pass
     def get_dense(self): return self
-    def get_dict(self): return self.H.get_dict()
+    def get_dict(self):
+        """The hoppings of the embedded cell, {(0,0,0): m}, with the defect
+        m in it. The mean-field loops start from this dictionary and give
+        the result back through set_multihopping, which reads (0,0,0)
+        only, so the defect is kept and the rest of the crystal stays
+        the pristine h. It used to return the hoppings of the pristine h,
+        so the loop replaced the defect by the pristine cell"""
+        return {(0,0,0): self.m}
     def shift_fermi(self,mu): self.H.shift_fermi(mu)
     def get_total_energy(self,**kwargs): return 0.0
     def get_didv(self,**kwargs):
@@ -123,11 +171,27 @@ class Embedding():
 
 
 
+@keywords.renamed_keywords(silent=keywords.silent_alias)
 def dos_impurity(h,vc=None,energies=np.linspace(-.5,.5,20),
-                   mode="adaptive",delta=0.01,nk=50,silent=True,
+                   mode="adaptive",delta=0.01,nk=None,verbose=False,
                    use_generator=False,write=None):
-  """ Calculates the green function using the embedding technique"""
+  """ Calculates the green function using the embedding technique
+
+  nk: the k-mesh of a mode that sums over one ("renormalization" in 2d,
+      "full", the generator, the tetrahedra). By default k_mesh(delta)
+      per direction for "renormalization" and "full", and 50 for the
+      tetrahedra of a 3d crystal and for the generator, whose nk^2
+      eigenvectors are all kept; the default mode, "adaptive", does not
+      read it."""
+  silent = not verbose # print the progress if verbose
   write = filewrite.resolve(write,True) # the call, else the global switch
+  from .greentk.selfenergy import _selfenergy_modes
+  if mode=="adaptative": mode = "adaptive" # as bloch_selfenergy reads it
+  mode = keywords.canonical(mode,_selfenergy_modes) # any case
+  if nk is None: # tied to the broadening, see k_mesh
+      if mode=="triangle" or use_generator: nk = 50 # as they were
+      elif mode in ("renormalization","full"): nk = k_mesh(delta)
+      else: nk = nk_floor # not read by the adaptive integral
   if vc is None: vc = h.intra  # assume perfect
   iden = np.identity(h.intra.shape[0],dtype=np.complex128)
   if use_generator:
@@ -371,9 +435,123 @@ def _dyson(ms,selfe,e,delta):
     return algebra.inv(emat - ms - selfe) # Defective Green function
 
 
+# The default k-mesh of a k-sum over the Brillouin zone at the broadening
+# eta: nk = nk_per_delta/eta points per direction, and at least nk_floor.
+# The sum converges as exp(-a nk eta), the pole of the Green's function
+# being at a distance eta/v from the real k axis. Measured against the
+# adaptive integral at error=1e-9 (bug_audit_9.md #78), the worst local
+# Green's function at nk*eta=8, relative to its largest entry, was 9e-4 at
+# eta=1e-1, 3e-4 at 1e-2 and 9e-5 at 1e-3 (square metal at E=1, honeycomb
+# metal at E=0.1 and E=1, a gapped s-wave honeycomb); nk*eta=4 gave 1e-2,
+# 4e-3 and 2e-3. It assumes hoppings of order one; a larger bandwidth
+# needs proportionally more points, so pass nk= there.
+nk_per_delta = 8.
+nk_floor = 100 # the old fixed default, so that delta>=0.08 does not move
+nk_triangle = 100 # the tetrahedra of 3d, whose error does not grow as delta drops
+# The contour of the density matrix of a 2d embedding (contour_mesh). Its
+# points are at complex energies, eta = |Im z + delta| between delta (the
+# end of the contour at the Fermi energy) and the radius of the contour, 5
+# by default. Most of them are far from the real axis, where 8/eta points
+# would be fewer than 20. The ones close to the axis carry a small arc of
+# the contour, so their mesh is capped: without a cap the end point takes
+# 8/delta points (800 at the default delta=1e-2, 8000 at 1e-3) and the cap
+# is what keeps a small delta affordable. Measured on the spinful
+# honeycomb, pristine and with an antiferromagnetic cell, against adaptive
+# at error=1e-9: floor 20 and cap 50 give the density matrix to 2.5e-5 at
+# delta=1e-2 and 3.6e-5 at 1e-3, below the 1e-4 tolerance of the contour
+# itself, at 1.6-1.8 s against 1.05 s for nk=20 everywhere (2e-4 off) and
+# 6.7 s for adaptive; cap 100 gives 4e-6 to 9e-6 at 2.6-2.9 s, and no cap
+# 1.6e-7 at 5.1 s (bug_audit_9.md #78).
+nk_contour_floor = 20
+nk_contour_cap = 50
+
+
+def k_mesh(delta,energy=0.,floor=None):
+    """The default number of k-points per direction of a k-sum at the
+    complex energy energy+1j*delta, nk_per_delta/eta with eta its distance
+    to the real axis, at least floor (nk_floor by default). Converged to
+    about 1e-3 relative for hoppings of order one (see nk_per_delta)."""
+    if floor is None: floor = nk_floor
+    eta = abs(np.imag(energy)+delta) # the distance to the real axis
+    if eta==0.:
+        raise ValueError("the default k-mesh resolves the broadening, "
+                "nk = %g/delta, and an energy on the real axis with "
+                "delta=0 has none; pass nk= or a delta>0"%nk_per_delta)
+    return max(floor,int(np.ceil(nk_per_delta/eta)))
+
+
+def contour_mesh(energy,delta):
+    """The k-mesh of a point energy+1j*delta of the contour of the density
+    matrix of a 2d embedding: nk_per_delta/eta, at least nk_contour_floor
+    and at most nk_contour_cap (see those)"""
+    return min(nk_contour_cap,k_mesh(delta,energy=energy,
+                                     floor=nk_contour_floor))
+
+
+class ContourGreen():
+    """The Green's function that the contour of the density matrix of a 2d
+    embedding in the default mode reads. The contour points sit at complex
+    energies, where the integrand over k is smooth, so a mesh tied to their
+    distance to the real axis (contour_mesh) replaces the adaptive integral
+    of the real axis, at a fraction of its cost. An nk of the caller is not
+    read, as in the adaptive mode: the mean-field loops always pass one"""
+    def __init__(self,eb):
+        from copy import copy
+        self.embedding = copy(eb) # shallow, only the mode differs
+        self.embedding.gf_mode = "renormalization"
+        self.selfenergy = eb.selfenergy # None, see contour_source
+    def get_gf(self,energy=0.,delta=1e-2,nk=None,**kwargs):
+        return self.embedding.get_gf(energy=energy,delta=delta,
+                nk=contour_mesh(energy,delta),**kwargs)
+
+
+def contour_source(self):
+    """The object whose get_gf the density matrix integrates: a
+    ContourGreen for a 2d embedding of a crystal in the default mode, and
+    the embedding itself otherwise"""
+    if self.selfenergy is not None or self.dimensionality!=2: return self
+    from .greentk.selfenergy import _selfenergy_modes
+    mode = self.gf_mode
+    if mode=="adaptative": mode = "adaptive"
+    if keywords.canonical(mode,_selfenergy_modes)!="adaptive": return self
+    return ContourGreen(self)
+
+
+def _reads_nk(self):
+    """Whether the bulk Green's function of the embedding sums over a
+    k-mesh of nk points: the "renormalization" mode in 2d (in 1d it is
+    the exact decimation) and the "full" k-sum. The adaptive integral
+    and the decimation do not read nk, and the tetrahedra of 3d take
+    their own nk_triangle"""
+    from .greentk.selfenergy import _selfenergy_modes
+    mode = self.gf_mode
+    if mode=="adaptative": mode = "adaptive" # as bloch_selfenergy reads it
+    mode = keywords.canonical(mode,_selfenergy_modes)
+    if mode=="full": return True
+    return mode=="renormalization" and self.dimensionality==2
+
+
+def resolve_nk(self,nk,energy=0.,delta=1e-2):
+    """The k-mesh of the bulk Green's function of the embedding: the nk
+    of the caller when there is one, nk_triangle in 3d, and k_mesh(delta)
+    for a mode that sums over a mesh (_reads_nk). A mode that does not
+    read nk gets nk_floor, which it ignores"""
+    if nk is not None: return nk # the caller always wins
+    if self.dimensionality==3: return nk_triangle
+    if not _reads_nk(self): return nk_floor # not read
+    return k_mesh(delta,energy=energy)
+
+
 def get_gf_exact(self,energy=0.0,delta=1e-2,
-        nsuper=1,nk=100,**kwargs):
-    """Return the Green's function"""
+        nsuper=1,nk=None,**kwargs):
+    """Return the Green's function of the defective cell, or of the
+    supercell of nsuper cells around it.
+
+    nk: the k-mesh of a mode that sums over one ("renormalization" in 2d,
+        "full"). By default nk_per_delta/eta points, eta the distance of
+        the complex energy to the real axis, and at least nk_floor
+        (resolve_nk); the default 2d mode, "adaptive", does not read it."""
+    nk = resolve_nk(self,nk,energy=energy,delta=delta)
     h = _embedded_cell(self)
     g,selfe = green.supercell_selfenergy(h,e=energy,delta=delta,nk=nk,
             nsuper=nsuper,gtype=self.mode,gf_mode=self.gf_mode)
@@ -381,12 +559,15 @@ def get_gf_exact(self,energy=0.0,delta=1e-2,
     return _dyson(ms,selfe,energy,delta)
 
 
-def get_gf_exact_batch(self,energies,delta=1e-2,nsuper=1,nk=100,**kwargs):
+def get_gf_exact_batch(self,energies,delta=1e-2,nsuper=1,nk=None,**kwargs):
     """get_gf_exact at every energy of energies, as a list of matrices.
     The bulk selfenergies of the whole sweep come from one call of
     green.supercell_selfenergy_batch, so that with gf_mode="triangle"
     the nk^3 mesh is diagonalized once and not once per energy, and the
-    Dyson step is done energy by energy"""
+    Dyson step is done energy by energy. The default nk is the finest
+    resolve_nk asks for over the sweep"""
+    if nk is None:
+        nk = max(resolve_nk(self,None,energy=e,delta=delta) for e in energies)
     h = _embedded_cell(self)
     gs,selfes = green.supercell_selfenergy_batch(h,energies,delta=delta,
             nk=nk,nsuper=nsuper,gtype=self.mode,gf_mode=self.gf_mode)

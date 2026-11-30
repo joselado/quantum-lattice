@@ -175,13 +175,12 @@ def full_dm_accumulate(h,nk=10,fermi=0.0,
         if ds is None:
             contribs = full_dm_batch_vectorized(es_batch,vs_batch,delta=delta) # one per kpoint, in parallel
             batch_total = np.sum(contribs,axis=0) # pool the batch's contributions
-        else:
-            n = vs_batch.shape[1]
-            batch_total = np.zeros((len(ds),n,n),dtype=np.complex128)
-            for idir,d in enumerate(ds): # each direction, batched over kpoints
-                contribs = full_dm_batch_d_vectorized(es_batch,vs_batch,kbatch,
-                        np.array(d,dtype=np.float64),delta=delta) # one per kpoint, in parallel
-                batch_total[idir] = np.sum(contribs,axis=0) # pool the batch's contributions
+        elif len(ds)==1: # one direction, its phase in the kernel
+            contribs = full_dm_batch_d_vectorized(es_batch,vs_batch,kbatch,
+                    np.array(ds[0],dtype=np.float64),delta=delta) # one per kpoint, in parallel
+            batch_total = np.sum(contribs,axis=0)[None,:,:] # pool the batch
+        else: # every direction from the projectors of the batch
+            batch_total = _phase_sum(es_batch,vs_batch,kbatch,ds,delta)
         if shell is not None: # the occupations of the kernels above
             occ = expit(-es_batch/delta)
             shell.collect(kbatch,es_batch,vs_batch,occ)
@@ -258,14 +257,38 @@ def full_dm_accumulate_sparse(h,pairs,nk=10,fermi=0.0,
     return outd
 
 
+def _phase_sum(es_batch,vs_batch,kbatch,ds,delta):
+    """The contribution of one k-batch to the density matrix of each
+    direction of ds, as an (nd,n,n) array. The phase exp(2 pi i k.d) is a
+    number at each k, so the occupied projector P_k of each k-point is
+    built once, and each direction is the sum over k of its phase times
+    P_k, instead of one (n,n)@(n,n) product per direction and k-point. On
+    196 orbitals at 36 k-points the whole density matrix was 1.5 times
+    faster with 3 directions, 2.6 with 9 and 6 with 25, the same to 1e-16.
+    The projectors are the (nb,n,n) array the one-direction kernel also
+    allocates, and each k-point writes its own slot, so the result does
+    not depend on the number of threads"""
+    projectors = full_dm_batch_vectorized(es_batch,vs_batch,delta=delta) # (nb,n,n), in parallel
+    dvecs = np.array(ds,dtype=np.float64).reshape(-1,3)
+    phases = np.exp(2j*np.pi*(np.asarray(kbatch)@dvecs.T)) # (nb,nd)
+    return np.tensordot(phases.T,projectors,axes=(1,0)) # (nd,n,n)
+
+
 def _accumulate_dm_batch(outd,pairs,threshold,es_batch,vs_batch,kbatch,delta):
     """Add one k-batch's contribution to outd (in place), choosing the
     sparse or dense kernel per direction -- the shared per-batch step of
-    full_dm_accumulate_sparse and full_dm_accumulate_sparse_with_fermi."""
+    full_dm_accumulate_sparse and full_dm_accumulate_sparse_with_fermi.
+    Two or more dense directions share the projectors of the batch, see
+    _phase_sum."""
+    dense = [d for d,(rows,cols) in pairs.items() if len(rows)>threshold]
+    if len(dense)>1: # the projectors of the batch, once for all of them
+        totals = _phase_sum(es_batch,vs_batch,kbatch,dense,delta)
+        for d,m in zip(dense,totals): outd[d] += m # pool the batch
     for d,(rows,cols) in pairs.items():
         npairs = len(rows)
         if npairs==0: continue # nothing requested in this direction
         if npairs>threshold: # dense direction: the plain matmul wins
+            if len(dense)>1: continue # added above
             contribs = full_dm_batch_d_vectorized(es_batch,vs_batch,kbatch,
                     np.array(d,dtype=np.float64),delta=delta)
             outd[d] += np.sum(contribs,axis=0) # pool the batch
@@ -273,6 +296,41 @@ def _accumulate_dm_batch(outd,pairs,threshold,es_batch,vs_batch,kbatch,delta):
             contribs = full_dm_batch_d_sparse(es_batch,vs_batch,kbatch,
                     np.array(d,dtype=np.float64),rows,cols,delta=delta)
             outd[d][rows,cols] += np.sum(contribs,axis=0) # pool the batch
+
+
+def group_degenerate_levels(es,center,T,tol=1e-12):
+    """The energies es (any shape), with every multiplet near center
+    given its mean energy. A multiplet is a run of sorted energies, over the
+    whole k-mesh, each within tol of the next; only the energies within
+    50 T of center are touched, since further away the Fermi-Dirac weight
+    at T is 0 or 1 to 2e-22.
+
+    Levels degenerate by symmetry (a star of k-points, a spin doublet)
+    come out of the diagonalization split by the rounding, about 1e-14. A
+    Fermi level that sits in such a level, as a fractional charge puts it
+    (spectrum.get_fermi_energy_T with fractional=True), turns that
+    splitting into occupations that differ by splitting/(4T), 1e-8 at
+    T=1e-7. That is a noise of the density matrix, and it kept a mean
+    field at filling 0.3 on a Haldane lattice (76.8 of 256 states) from
+    converging below 8e-8. With the mean energy every state of a multiplet
+    has the same occupation, and the density matrix of the multiplet is
+    its projector times that occupation, whatever basis the
+    diagonalization picked inside it. scftk.superscf.ShellFilling does the
+    same for the shell of a Bogoliubov-de Gennes state."""
+    es = np.array(es,dtype=float)
+    flat = es.reshape(-1)
+    near = np.where(np.abs(flat-center)<50.*max(T,0.))[0]
+    if len(near)<2: return es
+    order = near[np.argsort(flat[near])]
+    vals = flat[order]
+    # a new multiplet starts wherever the gap to the previous level is
+    # larger than tol (relative to the energy, at least absolute tol)
+    gaps = np.diff(vals) > tol*np.maximum(1.,np.abs(vals[1:]))
+    labels = np.concatenate([[0],np.cumsum(gaps)])
+    sums = np.bincount(labels,weights=vals)
+    counts = np.bincount(labels)
+    flat[order] = (sums/counts)[labels]
+    return es
 
 
 def full_dm_accumulate_sparse_with_fermi(h,pairs,filling,nk=10,
@@ -322,20 +380,24 @@ def full_dm_accumulate_sparse_with_fermi(h,pairs,filling,nk=10,
     biorthogonal one (see biorthogonal_dm)."""
     delta = nonzero_smearing(delta) # a level at the Fermi energy, see there
     from .htk.eigenvectors import peigh_bloch
+    # fractional=True: the charge of the normal-state mean field, a filling
+    # between two whole numbers of states held as a fraction, as in
+    # spinspin's callback_h (spectrum.get_fermi_energy_T)
     # the T-aware Fermi search, because the density matrix below weights
     # the states with the Fermi-Dirac occupation at this same `delta`: a
     # T=0 eigenvalue count would hold a different number of electrons
     from .spectrum import get_fermi_energy_T
     if h.non_hermitian: # one diagonalization for both, as below
         eigs = biorthogonal_eigenstates(h,nk=nk)
-        fermi = get_fermi_energy_T(eigs[0].real.ravel(),filling,T=delta)
+        fermi = get_fermi_energy_T(eigs[0].real.ravel(),filling,T=delta,
+                fractional=True)
         dm = biorthogonal_dm(h,ds=list(pairs),nk=nk,fermi=fermi,delta=delta,
                 eigs=eigs)
         return dm,fermi
     ks = np.array(h.geometry.get_kmesh(nk=nk)) # get the mesh
     n = h.intra.shape[0]
     if len(ks)*n*n*16 > max_memory_gb*1e9: # see max_memory_gb's docstring
-        fermi = h.get_fermi4filling(filling,nk=nk,T=delta)
+        fermi = h.get_fermi4filling(filling,nk=nk,T=delta,fractional=True)
         h_shifted = h.copy()
         h_shifted.shift_fermi(-fermi)
         dm = full_dm_accumulate_sparse(h_shifted,pairs,nk=nk,delta=delta,
@@ -355,10 +417,20 @@ def full_dm_accumulate_sparse_with_fermi(h,pairs,filling,nk=10,
         es_batch,vs_batch = peigh_bloch(hk,kbatch) # diagonalize in parallel
         batches.append((es_batch,vs_batch,kbatch))
         all_es.append(es_batch.ravel())
-    fermi = get_fermi_energy_T(np.concatenate(all_es),filling,T=delta)
+    all_es = np.concatenate(all_es)
+    fermi = get_fermi_energy_T(all_es,filling,T=delta,fractional=True)
+    # the multiplets at the Fermi level share one occupation, see
+    # group_degenerate_levels, and the Fermi level is found again on the
+    # grouped energies, so the density matrix holds the filling exactly
+    grouped = group_degenerate_levels(all_es,fermi,delta)
+    if not np.array_equal(grouped,all_es):
+        fermi = get_fermi_energy_T(grouped,filling,T=delta,fractional=True)
     outd = {d: np.zeros((n,n),dtype=np.complex128) for d in pairs}
+    i0 = 0
     for es_batch,vs_batch,kbatch in batches:
-        _accumulate_dm_batch(outd,pairs,threshold,es_batch-fermi,vs_batch,kbatch,delta)
+        es_g = grouped[i0:i0+es_batch.size].reshape(es_batch.shape)
+        i0 += es_batch.size
+        _accumulate_dm_batch(outd,pairs,threshold,es_g-fermi,vs_batch,kbatch,delta)
     for d in outd: outd[d] *= fac # renormalize
     return outd,fermi
 

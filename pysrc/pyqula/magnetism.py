@@ -126,13 +126,17 @@ def add_frustrated_antiferromagnetism(h,m):
     raise NotImplementedError("frustrated antiferromagnetism is only "
             "implemented for lattices with three (kagome) or four "
             "(pyrochlore) sublattices")
+  # the direction of each sublattice is the position of that site in the
+  # reference cell, normalized so that the exchange field has magnitude m,
+  # as in the two-sublattice Neel pattern
   ms = []
   for i in range(len(h.geometry.r)): # loop
     ii = h.geometry.sublattice[i] # index of the sublattice
+    v = g.r[int(ii)]/np.linalg.norm(g.r[int(ii)]) # unit direction
     if callable(m):
-      ms.append(-g.r[int(ii)]*m(h.geometry.r[i])) # save this one
+      ms.append(-v*m(h.geometry.r[i])) # save this one
     else:
-      ms.append(-g.r[int(ii)]*m) # save this one
+      ms.append(-v*m) # save this one
   h.add_magnetism(ms) # add the magnetization
 
 
@@ -148,7 +152,7 @@ def compute_magnetization(h,**kwargs):
   from .densitymatrix import full_dm
   dm = full_dm(h,**kwargs) # compute density matrix
   n = dm.shape[0]//2 # number of orbitals
-  mz = np.array([dm[2*i,2*i] - dm[2*i+1,2*i+1] for i in range(n)])/2..real
+  mz = np.array([dm[2*i,2*i] - dm[2*i+1,2*i+1] for i in range(n)]).real/2.
   mx = np.array([dm[2*i,2*i+1].real for i in range(n)])
   my = np.array([dm[2*i,2*i+1].imag for i in range(n)])
   return (mx,my,mz)

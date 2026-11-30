@@ -1,4 +1,5 @@
 from .. import filewrite
+from .. import keywords
 import numpy as np
 from .. import filesystem as fs
 from .. import parallel
@@ -27,7 +28,7 @@ def multildos(self,es=np.linspace(-2.,2.,20),energies=None,write=None,
     return x,y,np.array(es),ldos
 
 
-def ldos_sweep(self,es,delta=1e-2,nsuper=1,nk=100,operator=None,
+def ldos_sweep(self,es,delta=1e-2,nsuper=1,nk=None,operator=None,
                  **kwargs):
     """The maps of get_ldos at every energy of es, as the positions
     x and y and a (len(es),number of sites) array, the maps get_ldos
@@ -57,10 +58,15 @@ def ldos_sweep(self,es,delta=1e-2,nsuper=1,nk=100,operator=None,
 
 
 
-def get_ldos(self,energy=0.0,delta=1e-2,nsuper=1,nk=100,
+@keywords.renamed_keywords(e="energy")
+def get_ldos(self,energy=0.0,delta=1e-2,nsuper=1,nk=None,
                     write=None,return_rd = False,
                     operator=None,**kwargs):
     """Compute the local density of states
+
+    nk: the k-mesh of a gf_mode that sums over one, by default tied to
+        delta (embedding.resolve_nk). The default mode of a 2d crystal,
+        "adaptive", and the decimation of 1d do not read it.
 
     operator: None, or an operator spec (a name, a matrix, an Operator,
         a potential). The map is then the local matrix element

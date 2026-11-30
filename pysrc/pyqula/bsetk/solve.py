@@ -3,6 +3,28 @@ import scipy.linalg as lg
 from .pairbasis import PairBasis
 from .interaction import bare_interaction
 from .kernel import build_blocks
+from .. import keywords
+
+
+# solver= of the BSE: the dense diagonalization, the iterative
+# (matrix-free) Tamm-Dancoff solver of iterative.py, and the quantics
+# tensor-train solver of qtt.py
+_solvers = ("dense","iterative","qtt")
+
+
+def get_solver_names():
+    """Every value solver= of the BSE accepts"""
+    return sorted(_solvers)
+
+
+def check_solver(solver):
+    """Refuse an unknown solver= and return its canonical spelling, in any
+    case"""
+    solver = keywords.canonical(solver,_solvers)
+    if solver not in _solvers:
+        raise ValueError("solver must be one of %s, got %r"%(
+            ", ".join(repr(s) for s in get_solver_names()),solver))
+    return solver
 
 
 class BSE():
@@ -71,6 +93,11 @@ class BSE():
     for a genuinely bare interaction, i.e. a long-range Coulomb tail from
     interaction.density_interaction(Vr=...).
 
+    vectors=False skips the eigenvectors of the dense solver: the
+    energies are the same to roundoff, about three times faster, and
+    amplitudes and amplitudesY are left as None. The other two solvers
+    return their amplitudes whatever it is set to.
+
     Attributes after solving:
       energies    exciton energies, the positive eigenvalues, sorted
       amplitudes  (nexciton,npair) resonant amplitudes A_{vc}(k)
@@ -87,10 +114,13 @@ class BSE():
     def __init__(self,h,V=None,Q=None,nk=10,nv=None,nc=None,
             kernel="full",tda=False,max_memory=2.0,
             screening=None,nkW=None,channel="charge",
-            solver="dense",neig=None,gauge="auto",**kwargs):
-        if solver not in ("dense","iterative","qtt"):
-            raise ValueError("solver must be 'dense', 'iterative' or "
-                    "'qtt', got %r"%(solver,))
+            solver="dense",neig=None,gauge="auto",vectors=True,**kwargs):
+        from .gauge import check_gauge
+        solver = check_solver(solver) # any case
+        gauge = check_gauge(gauge,auto=True)
+        if isinstance(screening,str): # any case
+            from .screening import check_screening
+            screening = check_screening(screening)
         if solver!="dense" and not tda:
             # not a silent switch: the two answers differ, and which one
             # was computed has to be unambiguous
@@ -160,6 +190,7 @@ class BSE():
         self.screening = screening
         self.kernel = kernel
         self.tda = tda
+        self.vectors = vectors
         if solver=="iterative":
             from .iterative import solve_iterative
             self.A = self.Abar = self.B = None
@@ -170,8 +201,10 @@ class BSE():
             self.amplitudesY = np.zeros(ws.shape,dtype=np.complex128)
             return
         check_memory(self.pairs.npair,tda=tda,max_memory=max_memory)
+        # the Tamm-Dancoff problem reads the resonant block alone
         self.A,self.Abar,self.B = build_blocks(self.pairs,self.W,
-                Wx=self.Wx,kernel=kernel)
+                Wx=self.Wx,kernel=kernel,
+                blocks=("A",) if tda else ("A","Abar","B"))
         self.solve()
     def _get_matrix(self):
         """Return the full BSE matrix that is diagonalized,
@@ -201,7 +234,13 @@ class BSE():
                          [-self.B.conj().T,-np.conj(self.Abar)]])
     def solve(self):
         """Diagonalize the BSE matrix and keep the positive branch"""
+        vectors = self.vectors
         if self.tda: # Tamm-Dancoff: the resonant block alone, Hermitian
+            if not vectors:
+                self.energies = lg.eigh(self.A,driver="evd",
+                        eigvals_only=True)
+                self.amplitudes = self.amplitudesY = None
+                return
             # divide and conquer, twice as fast as the default MRRR
             # driver on these blocks, with the same energies to 1e-14
             es,ws = lg.eigh(self.A,driver="evd")
@@ -210,7 +249,8 @@ class BSE():
             self.amplitudesY = np.zeros(self.amplitudes.shape,
                     dtype=np.complex128)
             return
-        es,ws = solve_pseudo_hermitian(self.get_matrix(),positive=True)
+        es,ws = solve_pseudo_hermitian(self.get_matrix(),positive=True,
+                vectors=vectors)
         np_ = self.pairs.npair
         # The spectrum comes in +-E pairs: +E are the excitons at +Q, -E
         # the ones at -Q. Keep the positive branch. An eigenvalue with a
@@ -219,11 +259,15 @@ class BSE():
         # the gap), which is physically meaningful, so it is reported
         # rather than discarded -- but it is sorted by its real part.
         keep = es.real>0.
-        es,ws = es[keep],ws[keep]
-        order = np.argsort(es.real)
-        es,ws = es[order],ws[order]
+        order = np.argsort(es[keep].real)
+        es = es[keep][order]
         if np.max(np.abs(es.imag))<1e-8*max(1.,np.max(np.abs(es.real))):
             es = es.real+0.0j # clean up numerical noise
+        if ws is None: # vectors=False
+            self.energies = es
+            self.amplitudes = self.amplitudesY = None
+            return
+        ws = ws[keep][order]
         X,Y = ws[:,0:np_],ws[:,np_:]
         norm = np.sum(np.abs(X)**2,axis=1)-np.sum(np.abs(Y)**2,axis=1)
         # X^dag X - Y^dag Y is the conserved norm of the linear-response
@@ -276,7 +320,8 @@ def get_direct_interaction(h,pb,V=None,nk=10,screening=None,nkW=None,
     import warnings
     if screening is None: return bare_interaction(h,V=V)
     if hasattr(screening,"at"): return screening # precomputed, reuse it
-    from .screening import screened_interaction
+    from .screening import screened_interaction,check_screening
+    screening = check_screening(screening) # any case, before "crpa" is read
     from .kernel import kernel_terms
     if not kernel_terms(kernel)[0]: # no direct term to screen
         warnings.warn("screening=%r has no effect with kernel=%r: the "
@@ -285,18 +330,24 @@ def get_direct_interaction(h,pb,V=None,nk=10,screening=None,nkW=None,
             "interaction. The result is the unscreened one"
             %(screening,kernel),stacklevel=3)
     nkW = nk if nkW is None else nkW
-    reuse = (nkW==nk) # can the pair basis's own eigenstates be reused?
+    # one entry per direction, so that a numpy array or a list compares
+    # and divides as a number does
+    from ..kpointstk.kmesh import nk_per_direction
+    dim = max(h.dimensionality,1)
+    nks,nkWs = nk_per_direction(nk,dim),nk_per_direction(nkW,dim)
+    reuse = (nkWs==nks) # can the pair basis's own eigenstates be reused?
     if not reuse:
         # A Gamma-centered mesh of m*nk points contains every point of the
         # nk one, so the q-points the direct term asks for are still
         # tabulated; any other ratio leaves holes and is refused rather
         # than interpolated over.
-        if nkW%nk!=0 or nkW<nk:
-            raise ValueError("nkW = %d must be a positive integer multiple "
-                "of nk = %d. The direct term needs W at the differences of "
-                "the BSE k-mesh, and only a mesh whose density is a "
-                "multiple of it contains those points; anything else would "
-                "have to be interpolated, which is not done here"%(nkW,nk))
+        if not all(w%n==0 and w>=n for w,n in zip(nkWs,nks)):
+            raise ValueError("nkW = %s must be a positive integer multiple "
+                "of nk = %s in every direction. The direct term needs W at "
+                "the differences of the BSE k-mesh, and only a mesh whose "
+                "density is a multiple of it contains those points; "
+                "anything else would have to be interpolated, which is not "
+                "done here"%(nkW,nk))
     exclude = (pb.vbands,pb.cbands) if screening=="crpa" else None
     return screened_interaction(h,V=V,nk=nkW,screening=screening,
             exclude=exclude,channel=channel,
@@ -305,7 +356,7 @@ def get_direct_interaction(h,pb,V=None,nk=10,screening=None,nkW=None,
             ck=pb.ck if reuse else None)
 
 
-def solve_pseudo_hermitian(H,positive=False,n1=None):
+def solve_pseudo_hermitian(H,positive=False,n1=None,vectors=True):
     """Diagonalize the BSE matrix, exploiting its structure.
 
     H itself is not Hermitian, but S@H with S = diag(1,...,1,-1,...,-1) is
@@ -342,7 +393,10 @@ def solve_pseudo_hermitian(H,positive=False,n1=None):
     so by Sylvester's law of inertia exactly n1 of its eigenvalues are
     positive, the upper n1 of the sorted ones, and only their
     eigenvectors are taken back through the triangular solve. The
-    fallback returns every eigenpair either way."""
+    fallback returns every eigenpair either way.
+
+    vectors=False returns (energies,None): the same eigenvalues, without
+    the eigenvectors of eigh and without the triangular solve."""
     n1 = H.shape[0]//2 if n1 is None else int(n1)
     S = np.ones(H.shape[0])
     S[n1:] = -1.
@@ -351,12 +405,17 @@ def solve_pseudo_hermitian(H,positive=False,n1=None):
     try:
         L = lg.cholesky(K,lower=True)
     except lg.LinAlgError:
+        if not vectors: return lg.eigvals(H).astype(np.complex128),None
         es,ws = lg.eig(H)
         return es,np.array(ws.T,dtype=np.complex128)
     M = (L.conj().T*S[None,:])@L # L^dag @ S @ L, Hermitian (S is diagonal)
     M = (M+M.conj().T)/2.
     # divide and conquer: 1.2 to 1.3 times faster than the default MRRR
     # driver here, with the same energies to 1e-14
+    if not vectors:
+        es = lg.eigh(M,driver="evd",overwrite_a=True,eigvals_only=True)
+        if positive: es = es[H.shape[0]-n1:] # the upper n1, see above
+        return es.astype(np.complex128),None
     es,ys = lg.eigh(M,driver="evd",overwrite_a=True)
     if positive: # the upper n1, see above
         n2 = H.shape[0]-n1

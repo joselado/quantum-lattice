@@ -34,11 +34,20 @@ def _selfenergy_cache_scope(ht):
         ht._selfenergy_cache = prev_cache
 
 
+def secant_couplings(T):
+    """The two couplings of the secant that estimates d log G / d log t
+    at t=T: T*exp(-0.1) and T*exp(+0.1), centred in log t, so the error
+    of the slope is of second order in the half width. The window was
+    [0.9T,1.1T], of the same width but not centred, whose first-order
+    error was up to 2e-2 on kappa (bug_audit_10.md, finding 8). The width
+    is kept: the Keldysh and finite-temperature paths amplify the
+    tolerance of their conductances by its inverse."""
+    return T*np.exp(np.array([-0.1,0.1]))
+
+
 def get_conductances(T=1e-2,**kwargs):
     """Compute Kappa by doing a log-log plot"""
-    cref = T
-    ts = np.exp(np.linspace(np.log(cref*0.9),np.log(cref*1.1),2)) # hoppings
-#    ts = [cref*0.9,cref*1.1]
+    ts = secant_couplings(T)
     with _selfenergy_cache_scope(kwargs.get("HT")):
         Gs = np.array([get_single(c=t,**kwargs) for t in ts]) # compute conductance
     return ts,Gs
@@ -50,14 +59,25 @@ def get_power(ts,gs,energy=None):
     superconductors, and the power law holds for |G|, so conductances of
     one sign are fitted through their absolute value. Conductances that
     change sign or vanish across the coupling sweep have no power law,
-    which in practice means unconverged sidebands, and raise."""
+    and raise. A sign change happens only on the Floquet-Keldysh path,
+    where it means unconverged sidebands; a conductance that is zero at
+    both couplings is one that does not exist in that junction, for
+    instance the Andreev part (component="hole") of the normal branch,
+    which has no pairing."""
     gs = np.real(np.array(gs))
     if not (np.all(gs>0.) or np.all(gs<0.)):
         at = "" if energy is None else " at energy %g"%energy
+        got = "got G=%s%s for couplings %s"%(gs,at,np.array(ts))
+        if np.all(gs==0.):
+            raise ValueError("kappa needs a nonzero conductance, and it is "
+                +"zero at both couplings of the sweep ("+got+"), so the "
+                +"conductance asked for does not flow through this "
+                +"junction; with component='hole' (or 'Andreev') this is "
+                +"the normal branch of kappa, which has no pairing and so "
+                +"no Andreev reflection")
         raise ValueError("kappa needs a conductance of one sign at both "
-            +"couplings of the sweep, got G=%s%s for couplings %s; "%(
-                gs,at,np.array(ts))
-            +"this is usually unconverged Floquet sidebands, so use a "
+            +"couplings of the sweep, "+got+"; on the Floquet-Keldysh "
+            +"path this is unconverged Floquet sidebands, so use a "
             +"tighter tol or a larger nmax_max")
     p = np.polyfit(np.log(ts),np.log(np.abs(gs)),1)
     k = p[0]
@@ -87,8 +107,8 @@ def get_kappa(energy=0.0,energies=None,**kwargs):
 
 def _with_shared_selfenergy(ht,kwargs):
     """Return kwargs with a shared AAA self-energy interpolant added,
-    covering this call's single energy (get_kappa's `energy` kwarg,
-    defaulting to 0.0), if `ht` is Floquet-Keldysh-eligible and the
+    covering this call's `energies`, or its single `energy` (defaulting
+    to 0.0), if `ht` is Floquet-Keldysh-eligible and the
     caller hasn't already supplied their own selfenergy_qtci -- otherwise
     kwargs unchanged. Building it once here, instead of letting
     get_conductances's two-coupling probe (get_single, one didv() call
@@ -106,15 +126,28 @@ def _with_shared_selfenergy(ht,kwargs):
     from .didv import _both_leads_superconducting
     if not _both_leads_superconducting(ht): return kwargs
     from ..keldyshtk.current import build_shared_selfenergy
-    energy = kwargs.get("energy",0.0)
+    # the window covers every energy of the call: with energies=[...] it
+    # used to be sized from `energy`, 0 by default, and the fit was then
+    # extrapolated far outside it (bug_audit_10.md, finding 4)
+    energies = kwargs.get("energies")
+    if energies is None: energies = [kwargs.get("energy",0.0)]
+    emax = max(abs(e) for e in energies) if len(energies) else 0.
     nmax_max = kwargs.get("nmax_max",40)
-    shared = build_shared_selfenergy(ht,abs(energy),nmax_max=nmax_max,
+    shared = build_shared_selfenergy(ht,emax,nmax_max=nmax_max,
                         delta=kwargs.get("delta"),dv=kwargs.get("dv"))
     if shared is None: return kwargs
     return dict(kwargs,selfenergy_qtci=shared)
 
 
-def get_kappa_ratio(HT,**kwargs):
+def get_kappa_ratio(HT,temp=0.,**kwargs):
+    """Kappa of HT, the exponent of its conductance with the coupling T
+    divided by the same exponent with the pairing removed, at a single
+    `energy` (a number) or at each of `energies` (an array). A finite
+    `temp` averages every conductance over the Fermi window, see
+    get_kappa_finite_temperature_energies; it is dispatched here, so that
+    every caller (Heterostructure, LocalProbe, DualLocalProbe,
+    Embedding.get_kappa) gets it, rather than in each of them."""
+    if temp: return _finite_temperature_kappa(HT,temp,**kwargs)
     # SC branch only: the normal branch below never routes through Keldysh
     # (generate_HT(...,SC=False) strips pairing), so it has no self-energy
     # interpolant to share and must keep using the caller's own kwargs
@@ -129,24 +162,63 @@ def get_kappa_ratio(HT,**kwargs):
     # probe (transporttk.kappa_jax.applicable), that derivative can be
     # computed exactly with jax.grad instead, from a single selfenergy
     # solve per branch -- see kappa_jax's module docstring for the
-    # measured ~3.7x speedup and accuracy comparison. get_kappa_ratio_jax
+    # measured speedup and accuracy comparison. get_kappa_ratio_jax
     # returns None (jax unavailable, wrong case, or a solve failure) for
     # anything outside that scope, in which case the code below runs
     # exactly as before.
-    from .kappa_jax import get_kappa_ratio_jax
-    energy = kwargs.get("energy",0.0)
-    T = kwargs.get("T",1e-2)
-    if "energies" not in kwargs: # the fast path is one energy at a time
-        fast = get_kappa_ratio_jax(ht_sc,ht_normal,energy=energy,T=T)
+    if _jax_handles(kwargs):
+        from .kappa_jax import get_kappa_ratio_jax
+        delta = kwargs.get("delta")
+        if delta is not None: # as didv(delta=...) does, see get_smatrix
+            ht_sc,ht_normal = [h if delta==h.delta else h.with_delta(delta)
+                                 for h in (ht_sc,ht_normal)]
+        fast = get_kappa_ratio_jax(ht_sc,ht_normal,
+                  energy=kwargs.get("energy",0.0),T=kwargs.get("T",1e-2))
         if fast is not None: return fast
     ks1 = get_kappa(HT=ht_sc,**_with_shared_selfenergy(ht_sc,kwargs))
     ks2 = get_kappa(HT=ht_normal,**kwargs)
     return ks1/ks2
 
 
+def _jax_handles(kwargs):
+    """Whether the jax path computes what the secant path would for these
+    keywords: the full conductance of the scattering matrix at a single
+    energy, at the coupling T and the broadening delta. Anything else
+    (component=, method="keldysh", energies=, or any keyword it does not
+    know) goes to the secant, which honours it; the jax path used to drop
+    them in silence (bug_audit_10.md, finding 2)."""
+    if kwargs.get("component") is not None: return False
+    if kwargs.get("method","auto") not in ("auto","smatrix"): return False
+    known = ("energy","T","delta","component","method")
+    return all(name in known for name in kwargs)
+
+
+def _finite_temperature_kappa(HT,temp,**kwargs):
+    """get_kappa_finite_temperature_energies, with the convention of the
+    zero-temperature path: a single `energy` gives a number, an array of
+    `energies` an array"""
+    single = "energies" not in kwargs
+    energy = kwargs.pop("energy",0.0) # always pop: an explicit energy
+    if single:                        # alongside energies must not be
+        kwargs["energies"] = [energy] # forwarded twice further down
+    elif energy!=0.0:
+        raise ValueError("get_kappa takes either a single `energy` or "
+              +"an array of `energies`, not both")
+    out = get_kappa_finite_temperature_energies(HT,temp=temp,**kwargs)
+    return out[0] if single else out
+
+
 def generate_HT(ht,SC=True,**kwargs):
-    """Given a heterostructure, generate a new one to compute kappa"""
-    # this is a workaround
+    """The superconducting (SC=True) or the normal (SC=False) branch of
+    the kappa of `ht`, an object of the same kind.
+
+    The superconducting branch is the junction itself, a copy. The normal
+    branch is the same junction with the pairing removed from every block
+    it holds, and nothing else changed. A junction whose pairing sits
+    somewhere this cannot reach raises instead of being replaced by a
+    simpler one (bug_audit_10.md, finding 1: the branches used to be
+    rebuilt from the two leads only, dropping the central region,
+    extra_delta_* and the central.py junction)."""
     from ..heterostructures import Heterostructure
     from .localprobe import LocalProbe
     from ..embeddingtk.kappa import DualLocalProbe
@@ -157,14 +229,22 @@ def generate_HT(ht,SC=True,**kwargs):
             h.setup_nambu_spinor()
         return h
     if type(ht)==Heterostructure: # heterostructure type
-        from ..heterostructures import build
-        Hr = f(ht.Hr)
-        Hl = f(ht.Hl)
-        hto = build(Hl,Hr) # create a new heterostructure
-        hto.delta = ht.delta
-        return hto
+        return _heterostructure_branch(ht,SC=SC)
     elif type(ht)==LocalProbe: # Localprobe type
         out = ht.copy() # make a copy
+        # the copy must not carry the Green's functions and selfenergies
+        # of the probe it was made from: with reuse_gf and a warm cache
+        # the normal branch reused the superconducting Green's function,
+        # and kappa came out exactly 1 (bug_audit_10.md, finding 5)
+        out.gf = None
+        out._selfenergy_cache = {}
+        if not SC and "get_gf" in vars(out.H):
+            raise NotImplementedError("the normal branch of kappa needs the "
+                "sample without pairing, and the Green's function of this "
+                "probe's sample is a function set on its Hamiltonian "
+                "(H.get_gf), which the pairing cannot be removed from; use "
+                "a DualLocalProbe with the normal Green's function, as "
+                "Embedding.get_kappa does")
         out.H = f(out.H)
         out.lead = f(out.lead)
         out.normalize_lead() # f leaves the lead multicell, without inter
@@ -175,6 +255,79 @@ def generate_HT(ht,SC=True,**kwargs):
     else:
         raise TypeError("kappa takes a HTstructure, a LocalProbe or a "
                 "DualLocalProbe")
+
+
+# the matrices of a Heterostructure, every one a block of its Hamiltonian
+_junction_blocks = ("left_intra","left_inter","right_intra","right_inter",
+                    "left_coupling","right_coupling","central_intra")
+
+# methods that a builder can replace by a function on the object, so that
+# the matrices above no longer say everything about the junction
+_junction_methods = ("get_selfenergy","get_selfenergy_batch",
+                     "get_central_gmatrix")
+
+
+def _without_pairing(m):
+    """A block of a Nambu junction with its electron-hole entries set to
+    zero. Each site carries four Nambu components, up and down electron
+    then down and up hole, so an index is an electron one when it is 0 or
+    1 modulo 4; the blocks can be rectangular (the couplings of a
+    central.py junction), lists of lists of blocks with None between
+    distant cells (a central part of several cells), dense or sparse."""
+    if m is None: return None
+    if isinstance(m,list): return [_without_pairing(mi) for mi in m]
+    from scipy.sparse import issparse,csc_matrix
+    erow = np.arange(m.shape[0])%4<2 # electron rows
+    ecol = np.arange(m.shape[1])%4<2 # electron columns
+    if issparse(m):
+        c = m.tocoo()
+        keep = erow[c.row]==ecol[c.col]
+        return csc_matrix((c.data[keep],(c.row[keep],c.col[keep])),
+                          shape=m.shape)
+    out = m.copy()
+    out[np.not_equal.outer(erow,ecol)] = 0.
+    return out
+
+
+def _remove_junction_pairing(ht):
+    """Remove the pairing from every block of the Heterostructure ht, in
+    place: the leads, the central part and the couplings, and the lead
+    Hamiltonians Hl and Hr that tell whether the junction is a
+    Floquet-Keldysh one."""
+    for name in _junction_blocks:
+        if hasattr(ht,name): setattr(ht,name,_without_pairing(getattr(ht,name)))
+    for name in ("Hl","Hr"):
+        if hasattr(ht,name): getattr(ht,name).remove_pairing()
+    for name in ("heff","left_green","right_green"): # cached from the old blocks
+        if hasattr(ht,name): setattr(ht,name,None)
+
+
+def _heterostructure_branch(ht,SC=True):
+    """The superconducting or the normal branch of a Heterostructure, see
+    generate_HT"""
+    has_eh = getattr(ht,"has_eh",None)
+    if has_eh is None: has_eh = ht.Hr.has_eh # a 2D junction keeps only Hl/Hr
+    replaced = [name for name in _junction_methods if name in vars(ht)]
+    if not SC and has_eh and replaced:
+        raise NotImplementedError("the normal branch of kappa needs this "
+            "junction without pairing, and its "+", ".join(replaced)
+            +" is a function set on the object (heterostructures.build "
+            "does this for a 1d lead coupled to a 2d one), which the "
+            "pairing cannot be removed from; build the normal junction "
+            "yourself and take the ratio of the two get_power exponents")
+    out = ht.copy()
+    if hasattr(ht,"generate"): # 2D, the 1D junction at each k
+        # the generator of ht copies the coupling and the broadening of ht
+        # itself, not of the copy, so it is wrapped to read the copy's
+        kslice = ht.generate
+        def generate(k):
+            hk = kslice(k)
+            hk.delta,hk.scale_lc,hk.scale_rc = out.delta,out.scale_lc,out.scale_rc
+            if not SC and has_eh: _remove_junction_pairing(hk)
+            return hk
+        out.generate = generate
+    if not SC and has_eh: _remove_junction_pairing(out)
+    return out
 
 
 #### Finite-temperature kappa: same SC/normal power-law-ratio idea as
@@ -199,8 +352,7 @@ def get_conductances_finite_temp(T=1e-2,temp=1e-2,**kwargs):
     caching them across the two-coupling sweep is exact here too -- and
     typically a bigger win, since the thermal quadrature revisits the
     same quasienergy grid ~147 times per coupling."""
-    cref = T
-    ts = np.exp(np.linspace(np.log(cref*0.9),np.log(cref*1.1),2)) # hoppings
+    ts = secant_couplings(T)
     with _selfenergy_cache_scope(kwargs.get("HT")):
         Gs = np.array([get_single(c=t,temp=temp,**kwargs) for t in ts]) # compute conductance
     return ts,Gs

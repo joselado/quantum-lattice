@@ -168,12 +168,12 @@ def show_hofstader():
     modify("peierls",str(round(b,4)))
     h = pickup_hamiltonian() # pick the Hamiltonian
     # h.get_dos() is pyqula's general DOS entry point (the old dos.dos1d()
-    # call did not exist); use_kpm routes it to the stochastic KPM
+    # call did not exist); mode="KPM" routes it to the stochastic KPM
     # estimator, which is what accepts frand (the Bulk/Edge random-vector
     # generator above) and ntries. The number of Chebyshev polynomials is
     # set indirectly through delta (npol = scale/delta inside dos_kpm),
     # here the spacing of the energy grid.
-    (es,ds) = h.get_dos(energies=np.linspace(-ew,ew,ne),use_kpm=True,
+    (es,ds) = h.get_dos(energies=np.linspace(-ew,ew,ne),mode="KPM",
                nk=int(get("nk_hofs")),delta=2.*ew/ne,
                ntries=int(get("nite_hofs")),frand=fun)
     for (e,d) in zip(es,ds):

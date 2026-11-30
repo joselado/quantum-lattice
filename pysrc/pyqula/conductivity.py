@@ -124,6 +124,7 @@ References
   arXiv:1410.8140 -- Kubo-Bastin formulation.
 """
 import numpy as np
+from . import keywords
 
 from .conductivitytk import kubo
 
@@ -256,7 +257,7 @@ def optical_conductivity(h,energies=None,nk=20,T=None,delta=0.1,
             nv=nv,nc=nc)
 
 
-def drude_weight(h,nk=20,T=0.05,degeneracy_tol=1e-6):
+def drude_weight(h,nk=20,T=None,degeneracy_tol=1e-6):
     """Drude (intraband) weight tensor D_ab of a 1D, 2D or 3D periodic
     Hamiltonian,
 
@@ -268,11 +269,12 @@ def drude_weight(h,nk=20,T=0.05,degeneracy_tol=1e-6):
     D_ab is real and, for a = b, non-negative; it vanishes for an
     insulator. It is a Fermi-surface quantity, so it needs T > 0 and
     enough k-points (T larger than the k-mesh level spacing) to converge.
-    Returns a real 3x3 array, in units of e^2/hbar times energy."""
+    T=None is temperaturetk.defaults.FERMI_SURFACE_T, 0.05, the default of the Fermi-surface
+    routines. Returns a real 3x3 array, in units of e^2/hbar times energy."""
     return kubo.drude_weight(h,nk=nk,T=T,degeneracy_tol=degeneracy_tol)
 
 
-def sum_rule_weight(h,nk=20,T=0.05):
+def sum_rule_weight(h,nk=20,T=None):
     """Diamagnetic (inverse effective mass) weight tensor
 
       W_ab = (1/(N_k V_cell)) sum_{k,n} f_nk <n|d2H/dK_a dK_b|n>
@@ -281,8 +283,10 @@ def sum_rule_weight(h,nk=20,T=0.05):
     k-derivative of the Bloch Hamiltonian -- i.e. independently of the
     conductivity itself. It is the right-hand side of the f-sum rule,
     int_{-inf}^{inf} Re sigma_ab(omega) domega = pi*W_ab, and equals the
-    Drude weight plus the interband spectral weight. Returns a real,
-    symmetric 3x3 array, in units of e^2/hbar times energy."""
+    Drude weight plus the interband spectral weight. T=None is the default
+    of drude_weight, temperaturetk.defaults.FERMI_SURFACE_T (0.05), so the two compare at
+    the same temperature. Returns a real, symmetric 3x3 array, in units of
+    e^2/hbar times energy."""
     return kubo.sum_rule_weight(h,nk=nk,T=T)
 
 
@@ -581,8 +585,9 @@ def excitonic_shg_susceptibility(h,length_unit=1.0,energy_unit=1.0,
 from .conductivitytk import nonlineardrude
 
 
+@keywords.renamed_keywords(mu='fermi')
 def nonlinear_drude_conductivity(h,field="x",current="x",channel="spin",
-        nk=100,T=0.01,mu=0.,tau=1.,omega=0.,degeneracy_tol=1e-8):
+        nk=100,T=None,fermi=0.,tau=1.,omega=0.,degeneracy_tol=1e-8):
     """l-th order nonlinear Drude conductivity sigma^{x^l1 y^l2 ; b} of a
     collinear magnet, the quantity whose lowest nonvanishing order measures
     the X-wave index of an altermagnet.
@@ -670,8 +675,10 @@ def nonlinear_drude_conductivity(h,field="x",current="x",channel="spin",
     nk : int
       k-points per periodic direction (a 2D calculation uses nk*nk)
     T : float
-      temperature of the Fermi occupations
-    mu : float
+      temperature of the Fermi occupations. None (the default) is
+      temperaturetk.defaults.FERMI_SURFACE_T, 0.05, the default of the other
+      Fermi-surface routines such as nonlinear_dc_conductivity
+    fermi : float
       chemical potential (pyqula puts the Fermi level at zero, so this is
       measured from there)
     tau : float
@@ -693,7 +700,7 @@ def nonlinear_drude_conductivity(h,field="x",current="x",channel="spin",
     conductivitytk/nonlineardrude.py. Returns a complex scalar.
     """
     return nonlineardrude.nonlinear_drude_conductivity(h,field=field,
-            current=current,channel=channel,nk=nk,T=T,mu=mu,tau=tau,
+            current=current,channel=channel,nk=nk,T=T,fermi=fermi,tau=tau,
             omega=omega,degeneracy_tol=degeneracy_tol)
 
 
@@ -718,12 +725,15 @@ def nonlinear_drude_orders(h,lmax=6,**kwargs):
     return nonlineardrude.nonlinear_drude_orders(h,lmax=lmax,**kwargs)
 
 
-def fermi_volume(h,nk=100,T=0.01,mu=0.,channel="charge"):
+@keywords.renamed_keywords(mu='fermi')
+def fermi_volume(h,nk=100,T=None,fermi=0.,channel="charge"):
     """Fermi volume V^F = Int d^Dk/(2 pi)^D f^(0), in the same
     normalization as the conductivities above. It is what the analytic
     results of arXiv:2411.16036 are expressed in terms of, so ratios of a
-    conductivity to it are free of the (2 pi)^D convention."""
-    return nonlineardrude.fermi_volume(h,nk=nk,T=T,mu=mu,channel=channel)
+    conductivity to it are free of the (2 pi)^D convention. T=None is the
+    default of the nonlinear Drude conductivity, temperaturetk.defaults.FERMI_SURFACE_T
+    (0.05), so the ratio is taken at one temperature."""
+    return nonlineardrude.fermi_volume(h,nk=nk,T=T,fermi=fermi,channel=channel)
 
 
 from .conductivitytk import nonlinearkernel
@@ -760,14 +770,6 @@ def _check_components(components,what):
     if len(components)==0: raise ValueError(what+" needs at least one "
             "component, such as \"xyy\", got an empty list; components=None "
             "gives every component")
-
-
-def _check_temperature(T,what):
-    """T is given, since the dc routines are Fermi-surface sums and have no
-    broadening to default to (their positivity is checked further in)"""
-    if T is None: raise ValueError(what+" is a Fermi-surface sum, whose "
-            "weight -df/dE is zero on a k-mesh at T=0: it needs T>0, got "
-            "T=None")
 
 
 def nonlinear_conductivity(h,order=2,energies=None,frequencies=None,nk=20,
@@ -914,7 +916,7 @@ def nonlinear_susceptibility(h,order=2,length_unit=1.0,energy_unit=1.0,
 
 
 def nonlinear_dc_conductivity(h,order=2,term="all",tau=1.,qmd="shibata",
-        channel="charge",nk=100,T=0.05,components=None,degeneracy_tol=1e-6):
+        channel="charge",nk=100,T=None,components=None,degeneracy_tol=1e-6):
     """dc nonlinear conductivity of a metal in the relaxation-time
     approximation, decomposed in powers of tau: at second order
     J_a = sigma_abc E_b E_c, symmetric in bc, and at third order
@@ -1013,7 +1015,9 @@ def nonlinear_dc_conductivity(h,order=2,term="all",tau=1.,qmd="shibata",
     nk : int
       number of k-points per periodic direction
     T : float
-      temperature, positive
+      temperature, positive. None (the default) is
+      temperaturetk.defaults.FERMI_SURFACE_T, 0.05, the default of the Fermi-surface
+      routines
     components : str, list of str or None
       labels such as "xyy" (or "xxyy" at third order), the current first;
       None gives every component along the periodic directions
@@ -1028,14 +1032,13 @@ def nonlinear_dc_conductivity(h,order=2,term="all",tau=1.,qmd="shibata",
     """
     what = "the nonlinear dc conductivity"
     _check_order(order,what)
-    _check_temperature(T,what)
     _check_components(components,what)
     return nonlineardc.nonlinear_dc_conductivity(h,order=order,term=term,
             tau=tau,qmd=qmd,channel=channel,nk=nk,T=T,components=components,
             degeneracy_tol=degeneracy_tol)
 
 
-def berry_curvature_dipole(h,nk=100,T=0.05,channel="charge",
+def berry_curvature_dipole(h,nk=100,T=None,channel="charge",
         degeneracy_tol=1e-6):
     """Berry curvature dipole, the Fermi-surface average of the Berry
     curvature weighted with the band velocity,
@@ -1053,8 +1056,7 @@ def berry_curvature_dipole(h,nk=100,T=0.05,channel="charge",
     sigma^bcd_yxx = -tau D[x,z], and cyclically. D is an in-plane pseudovector, so it vanishes under a C3 rotation and
     needs a crystal with at most one mirror. In units of a^(3-d), a length
     in 2D and dimensionless in 3D, with the keywords and the mesh rule of
-    nonlinear_dc_conductivity, T > 0 included."""
-    _check_temperature(T,"the Berry curvature dipole")
+    nonlinear_dc_conductivity, T > 0 and its default 0.05 included."""
     return nonlineardc.berry_curvature_dipole(h,nk=nk,T=T,channel=channel,
             degeneracy_tol=degeneracy_tol)
 
@@ -1152,6 +1154,7 @@ def optical_conductivity(h,energies=None,*args,integration="grid",**kwargs):
             "delta=, component=...), because the band and the KPM "
             "integrations order their arguments differently; got "
             +str(len(args))+" more positional argument(s)")
+    integration = keywords.canonical(integration,get_integration_names()) # any case
     if integration not in get_integration_names():
         raise ValueError("unknown integration "+repr(integration)+" for the "
                 "optical conductivity, accepted values are "
@@ -1162,3 +1165,136 @@ def optical_conductivity(h,energies=None,*args,integration="grid",**kwargs):
             integration=integration,**kwargs)
 optical_conductivity.__doc__ = _optical_conductivity_bands.__doc__ + \
         kpmkubo.optical_conductivity.__doc__
+
+
+def dielectric_function(h,energies=None,thickness=None,length_unit=1.0,
+        energy_unit=1.0,eps_inf=1.0,component=None,return_error=False,
+        **kwargs):
+    """Relative dielectric tensor epsilon_ab(w) from the optical
+    conductivity, through J = dP/dt,
+
+      epsilon_ab(w) = eps_inf delta_ab + i sigma_ab(w)/(epsilon_0 w).
+
+    The conductivity is optical_conductivity, so every integration= works,
+    the band ones and "kpm" for a large sparse system, with the same
+    keywords. Re epsilon is the dispersion and Im epsilon the absorption,
+    Im epsilon_aa = Re sigma_aa/(epsilon_0 w) > 0.
+
+    How the broadening delta enters. The band modes give the analytic
+    sigma(z) at z = w + i delta. Its Drude (intraband) part is
+    i D/(w + i delta), and divided by the real w it gives the Drude form
+    1 - w_p^2/(w (w + i delta)), with delta the relaxation rate. Its
+    interband part, below a gap, is -i z chi_0 with a spurious real part
+    delta chi_0 from the Lorentzian tails of the lines, which divided by w
+    would give an absorption growing as 1/w at w -> 0; divided by z it gives
+    the static constant 1 + chi_0/epsilon_0, real at w = 0. So in the band
+    modes the intraband part is divided by w and the interband part by
+    w + i delta (the two parts come from the same bands). The KPM
+    conductivity is a function of the real w, built by the Kramers-Kronig
+    transform of the absorption, with no such real part, so it is divided by
+    w, and w = 0 is not accepted there. In the band modes w = 0 gives the
+    static constant of an insulator, and raises for a metal, whose
+    dielectric function diverges there.
+
+    The result is dimensionless and needs the physical units of the model:
+    length_unit is the length unit of the geometry in Angstrom and
+    energy_unit the energy unit of the Hamiltonian in eV. A 2D system
+    gives a sheet conductivity, and a dielectric function needs a volume,
+    so thickness, the effective thickness of the layer in units of the
+    geometry (the interlayer distance of the bulk crystal, for example), is
+    required there. eps_inf is the background of the bands not in the
+    model (default 1, the vacuum).
+
+    With integration="kpm" the KPM line shape differs from the Lorentzian
+    of the band modes, and below a gap, where epsilon - eps_inf is the sum
+    of the tails of all the lines, the two differ by 5 to 10% on a small
+    cell with the exact trace (Lorentz kernel, delta = 0.05).
+
+    Returns (energies, epsilon), epsilon of shape (len(energies),3,3)
+    complex, or (len(energies),) if component (e.g. "xx") was given, and
+    with return_error=True (integration="kpm") the standard error of
+    epsilon as a third element."""
+    d = h.dimensionality
+    if d<2: raise NotImplementedError("the dielectric function needs a "
+            "volume, and a "+str(d)+"D system would need its cross section; "
+            "it is built for 2D (with thickness=) and 3D systems")
+    if d==2 and thickness is None: raise ValueError("a 2D system gives a "
+            "sheet conductivity, so the dielectric function needs "
+            "thickness=, the effective thickness of the layer in units of "
+            "the geometry")
+    if d==3 and thickness is not None: raise ValueError("thickness= is only "
+            "for a 2D layer, a 3D system already has a volume; got "
+            "thickness="+str(thickness))
+    if d==2 and not thickness>0.: raise ValueError("thickness must be "
+            "positive, got "+str(thickness))
+    if energies is None: energies = np.linspace(0.,4.,100)
+    energies = np.array(energies,dtype=np.float64)
+    delta = kwargs.get("delta",0.1) # the default of every integration
+    if not delta>0.: raise ValueError("delta must be positive, got "
+            +str(delta))
+    # i sigma/(epsilon_0 w) in SI: sigma = s e^2/hbar a^(2-d) and
+    # hbar w = x t, so it is i s e a^(2-d)/(epsilon_0 x t), divided by the
+    # thickness in 2D
+    a = length_unit*1e-10 # in m
+    fac = shg._e_over_eps0/(a*energy_unit)
+    if d==2: fac = fac/thickness
+    w = energies[:,None,None]
+    z = w + 1j*delta
+    err = None
+    # the name in any case, as optical_conductivity reads it, so that the
+    # branch below and the integration that runs are the same one
+    kwargs["integration"] = keywords.canonical(kwargs.get("integration",
+            "grid"),get_integration_names())
+    if kwargs["integration"] in kpmkubo.get_integration_names():
+        if np.any(energies==0.): raise ValueError("w=0 is not accepted "
+                "with integration='kpm', whose conductivity is a function "
+                "of the real frequency, so i sigma/w is 0/0 there for an "
+                "insulator; take the static constant from a band "
+                "integration, or a small w")
+        if return_error: kwargs["return_error"] = True
+        out = optical_conductivity(h,energies=energies,**kwargs)
+        eps = 1j*fac*out[1]/w
+        if return_error: err = fac*out[2]/np.abs(w)
+    else:
+        if return_error: raise ValueError("return_error is only for "
+                "integration='kpm', the band integrations have no "
+                "statistical error")
+        intra = kwargs.pop("intraband",True)
+        inter = kwargs.pop("interband",True)
+        eps = np.zeros((len(energies),3,3),dtype=np.complex128)
+        # both parts from one diagonalization; an unknown integration
+        # name goes to optical_conductivity, which lists every accepted one
+        both = kwargs["integration"] in kubo.get_integration_names()
+        if inter and intra and both:
+            s1,s0 = kubo.optical_conductivity_parts(h,energies=energies,
+                    **kwargs)[1:]
+        else: # one part, or an unknown name
+            if inter: s1 = optical_conductivity(h,energies=energies,
+                    intraband=False,interband=True,**kwargs)[1]
+            if intra: s0 = optical_conductivity(h,energies=energies,
+                    intraband=True,interband=False,**kwargs)[1]
+        if inter: eps = eps + 1j*fac*s1/z
+        if intra:
+            zero = energies==0.
+            if np.any(zero):
+                # sigma_intra(0) = D/delta, so fac sigma/delta is the size of
+                # the Drude term near w = delta. A gap at T > 0 keeps a
+                # thermal Drude weight of order exp(-gap/2T); it is dropped
+                # at w = 0 when that term is below 1% of the rest
+                drude = np.max(np.abs(fac*s0[zero]/delta))
+                rest = np.max(np.abs(eps[zero] + eps_inf*np.eye(3)))
+                if drude>1e-2*rest: raise ValueError(
+                    "the dielectric function of a metal diverges at w=0 "
+                    "(the Drude term near w=delta is "+str(drude)+" against "
+                    +str(rest)+" for the rest), so w=0 is accepted only for "
+                    "an insulator")
+            with np.errstate(divide="ignore",invalid="ignore"):
+                ed = np.where(w==0.,0.,1j*fac*s0/np.where(w==0.,1.,w))
+            eps = eps + ed
+    eps = eps + eps_inf*np.eye(3)[None,:,:]
+    if component is not None:
+        i,j = kubo._index(component[0]),kubo._index(component[1])
+        eps = eps[:,i,j]
+        if err is not None: err = err[:,i,j]
+    if return_error: return energies,eps,err
+    return energies,eps

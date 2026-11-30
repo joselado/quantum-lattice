@@ -133,7 +133,7 @@ models, no Hamiltonian terms).
 **SCF.** `0d`/`2dslab`/`hybridfilm`/`hybridribbon`/`multilayergraphene`
 call the shared `common.solve_scf(h,qtwrap)`. `2d`/`3d` call the richer
 `common.solve_scf_identify_symmetry_breaking(h,qtwrap)` instead — same
-V/U/J mean-field solve, but converging on a `scf_error`-driven `maxerror`
+V/U/J mean-field solve, but converging on a `scf_error`-driven `tol`
 rather than `solve_scf()`'s thermal smearing, and additionally identifying
 and reporting the broken symmetry via `scf.identify_symmetry_breaking()`.
 `1d` is the one mode migrated to hard-cancellable subprocess SCF (see
@@ -764,9 +764,20 @@ One more reason to prefer it: the per-dimensionality DOS entry points
 takes `energies=`, not `es=`), so several handlers that branched on
 `h.dimensionality` to call them were dead on arrival. `h.get_dos()` is
 the general entry point and dispatches over dimensionality, KPM vs ED
-(`use_kpm=True`), sparse ARPACK (`num_bands=`) and Green's functions
+(`mode="KPM"`), sparse ARPACK (`num_bands=`) and Green's functions
 (`mode="Green"`) itself - call it and pass options, rather than reaching
 for a specialized function per case.
+
+pyqula refuses the old spelling of a renamed keyword with a `TypeError`
+naming the new one (`pyqula/keywords.py::renamed_keywords`), instead of
+swallowing it in a `**kwargs` and running with the default. The renames
+that touch this repo are `maxite=` to `maxiter=` and the mean-field
+`maxerror=` to `tol=` (`scftk/oldnames.py`), and `use_kpm=True` to
+`mode="KPM"` in the DOS and the KDOS. Others are `silent=`/`info=` to
+`verbose=`, `mu=` to `fermi=` and `e=` to `energy=` in the LDOS of an
+embedding. After a pyqula refresh, grep the interface layer, and the
+strings the "pyqula code" tab emits, for every name listed in a
+`renamed_keywords(...)` decorator.
 
 Monkeypatching in `tests/` keeps working for the one case a test relies
 on: `Hamiltonian.get_kdos_bands` does its `from .kdos import kdos_bands`
@@ -1172,7 +1183,7 @@ the GUI. Retrofitting this onto another mode:
    `common.pyqula_code_scf_block(qtwrap, richer=...)` - shared because
    `0d.py`/`1d.py` both call this file's own `common.solve_scf()`
    (`richer=False`) while `2d.py` (and `3d.py`, if/when it gets this
-   feature) has its own richer `solve_scf()` that passes `maxerror=`
+   feature) has its own richer `solve_scf()` that passes `tol=`
    instead of `T=` (`richer=True`) - see that function's docstring. This
    only ever needs `h.get_mean_field_hamiltonian(...)`'s spinful
    (J1/J2/J3) branch, never the spinless one `solve_scf()` also
@@ -1409,12 +1420,13 @@ richer copies) right inside the mean-field solve call
 above) via `**common.get_scf_solver_kwargs(...)`.
 Things to know before touching this:
 
-- **`maxite` is unconditional.** Unlike the solver choice below, `maxite`
+- **`maxiter` is unconditional.** Unlike the solver choice below, `maxiter`
   (parsed as `int(window.get("scf_maxite",default=100))`) is returned in
   every case - even `h.has_eh` or a missing `jax` - since both
   `VJinteraction`/`Vinteraction`'s plain (non-jax) mixing loops accept
-  `maxite` too (`spinspin.py`/`densitydensity.py` both have their own
-  `maxite=None`-by-default param, honored independent of `solver=`).
+  `maxiter` too (`spinspin.py`/`densitydensity.py` both have their own
+  `maxiter` param, honored independent of `solver=`). The GUI field keeps
+  its old object name `scf_maxite`; only the pyqula keyword was renamed.
 - **The two entry points name the same three algorithms differently.**
   `VJinteraction`'s own `use_jax=True` solver names are `"error_gradient"`/
   `"linear_mixing"` (matching the dropdown verbatim) plus `"newton_krylov"`
@@ -1429,10 +1441,10 @@ Things to know before touching this:
   pass the dropdown's raw value straight to `Vinteraction` or a `"krylov"`/
   `"error_gradient"`/`"linear_mixing"` choice raises `ValueError:
   unrecognised solver`.
-- **The solver choice (not `maxite`) silently no-ops instead of raising**
+- **The solver choice (not `maxiter`) silently no-ops instead of raising**
   when `h.has_eh` (a BdG/superconducting Hamiltonian - swave/pwave pairing
   added in `generate_hamiltonian`) or when the optional `jax` package isn't
-  importable (`get_scf_solver_kwargs` returns just `dict(maxite=maxite)` in
+  importable (`get_scf_solver_kwargs` returns just `dict(maxiter=maxiter)` in
   both cases, dropping `use_jax`/`solver`) - `Solve SCF` then just falls
   back to its pre-existing plain-mixing loop, exactly as it behaved before
   this dropdown existed. This is intentional (the dropdown has no explicit

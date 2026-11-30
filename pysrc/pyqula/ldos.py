@@ -1,5 +1,10 @@
 from __future__ import print_function
 from . import filewrite
+from . import keywords
+
+# the formalisms of get_ldos and multi_ldos, selected by mode=
+_LDOS_MODES = ("green","arpack","diagonalization","KPM")
+_MULTI_LDOS_MODES = ("diagonalization","KPM")
 import scipy.sparse.linalg as slg
 import scipy.linalg as lg
 from scipy.sparse import csc_matrix as csc
@@ -52,67 +57,69 @@ def dos_site_kpm(h,energies=np.linspace(-1.,1.,1000),
     h.turn_sparse()
     from .kpmtk.kernels import jackson_npol
     npol = jackson_npol(scale,delta) # number of polynomials
-    from . import kpm
-    def getm(m,j): # for the matrix
-      es,ds = kpm.ldos(m,i=j,scale=scale,npol=npol,ne=npol*5)
-      return es,ds # return
-    def get(j): # for the kpoint
-        ks = klist.kmesh(h.dimensionality,nk=nk)
-        hk = h.get_hk_gen() # get generator
-        out = [getm(hk(k),j) for k in ks] # compute all
-        ds = np.mean([o[1] for o in out],axis=0)
-        es = out[0][0]
-        return es,ds
-#        if h.dimensonality!=0: raise # not implemented
-#        return getm(h.intra)
-    from scipy.interpolate import interp1d
     if h.has_spin and h.has_eh: # spin with electron-hole
-        if sector is None:
-            (es,ds1) = get(4*i)
-            (es,ds2) = get(4*i+1)
-            (es,ds3) = get(4*i+2)
-            (es,ds4) = get(4*i+3)
-            ds = ds1+ds2+ds3+ds4
-        elif sector=="electron":
-            (es,ds1) = get(4*i)
-            (es,ds2) = get(4*i+1)
-            ds = ds1+ds2
+        if sector is None: orbitals = [4*i,4*i+1,4*i+2,4*i+3]
+        elif sector=="electron": orbitals = [4*i,4*i+1]
         else:
           raise ValueError("unknown sector for a Nambu Hamiltonian; the "
                   "accepted ones are None and 'electron'")
-    elif h.has_spin and not h.has_eh: # spinful
-        (es,ds1) = get(2*i)
-        (es,ds2) = get(2*i+1)
-        ds = ds1+ds2
-    elif not h.has_spin and not h.has_eh: # spinless
-        (es,ds) = get(i)
-    f = interp1d(es,ds.real,bounds_error=False,fill_value=0.0)
+    elif h.has_spin and not h.has_eh: orbitals = [2*i,2*i+1] # spinful
+    elif not h.has_spin and not h.has_eh: orbitals = [i] # spinless
+    from . import kpm
+    from .kpmtk.scaleguard import check_scale
+    from .kpmtk.momenttoprofile import generate_profile
+    # the profile is linear in the moments: average the moments over k and
+    # sum them over the orbitals of the site, then build a single profile
+    ks = klist.kmesh(h.dimensionality,nk=nk)
+    hk = h.get_hk_gen() # get generator
+    mus = 0.
+    for k in ks:
+        m = hk(k)/scale # spectrum inside [-1,1]
+        for j in orbitals:
+            mj = kpm.moments_local_dos(m,i=j,n=npol)
+            check_scale(mj,scale) # each set of moments on its own
+            mus = mus + mj
+    mus = mus/len(ks)
+    xs = np.linspace(-1.0,1.0,npol*5,endpoint=True)*0.99 # energies
+    ds = generate_profile(mus,xs).real/scale
+    from scipy.interpolate import interp1d
+    f = interp1d(scale*xs,ds,bounds_error=False,fill_value=0.0)
     return energies,f(energies)
 
 
 
 
 
+def dos_site_ed(h,i=0,energies=np.linspace(-1.,1.,500),**kwargs):
+    """DOS in a particular site, by exact diagonalization"""
+    if h.dimensionality!=0: # only for 0d
+      raise ValueError("the exact-diagonalization site DOS is only "
+              "implemented for 0d Hamiltonians")
+    out = []
+    for e in energies:
+        d = ldos0d(h,e=e,write=False,**kwargs)
+        out.append(d[i]) # store
+    return (energies,np.array(out)) # return result
+
+
+# the methods of dos_site, by the name its mode= selects
+dos_site_modes = {"ED": dos_site_ed, "KPM": dos_site_kpm}
+
+
 def dos_site(h,i=0,mode="ED",energies=np.linspace(-1.,1.,500),**kwargs):
     """DOS in a particular site for different energies"""
-    if mode=="ED":
-      if h.dimensionality!=0: # only for 0d
-        raise ValueError("the exact-diagonalization site DOS is only "
-                "implemented for 0d Hamiltonians")
-      out = []
-      for e in energies:
-          d = ldos0d(h,e=e,write=False,**kwargs)
-          out.append(d[i]) # store
-      return (energies,np.array(out)) # return result
-    elif mode=="KPM":
-        return dos_site_kpm(h,energies=energies,i=i,**kwargs)
+    mode = keywords.canonical(mode,dos_site_modes)
+    if mode not in dos_site_modes:
+        raise ValueError("unknown mode %r of dos_site; the accepted modes "
+                "are %s"%(mode,", ".join(repr(m) for m in dos_site_modes)))
+    return dos_site_modes[mode](h,energies=energies,i=i,**kwargs)
 
 
 
 
 
 
-def ldos0d_wf(h,e=0.0,delta=0.01,num_wf = 10,robust=False,tol=0,write=None):
+def ldos0d_wf(h,e=0.0,delta=0.01,num_wf = 10,robust=False,write=None):
   """Calculates the local density of states of a hamiltonian and
      writes it in file, using arpack"""
   write = filewrite.resolve(write,True) # the call, else the global switch
@@ -121,12 +128,11 @@ def ldos0d_wf(h,e=0.0,delta=0.01,num_wf = 10,robust=False,tol=0,write=None):
   else:
     raise NotImplementedError("ldos0d_wf is only for 0d Hamiltonians")
   if robust: # go to the imaginary axis for stability
-    eig,eigvec = slg.eigs(intra,k=int(num_wf),which="LM",
-                        sigma=e+1j*delta,tol=tol) 
+    from .algebratk import krylov
+    eig,eigvec = krylov.eigs(intra,int(num_wf),sigma=e+1j*delta)
     eig = eig.real # real part only
   else: # Hermitic Hamiltonian, orthonormal in degenerate levels
-    eig,eigvec = algebra.arpack_eigh(intra,k=int(num_wf),which="LM",
-                                         sigma=e,tol=tol)
+    eig,eigvec = algebra.partial_eigh(intra,int(num_wf),sigma=e)
   d = np.array([0.0 for i in range(intra.shape[0])]) # initialize
   for (v,ie) in zip(eigvec.transpose(),eig): # loop over wavefunctions
     v2 = (np.conjugate(v)*v).real # square of wavefunction
@@ -142,15 +148,14 @@ def ldos0d_wf(h,e=0.0,delta=0.01,num_wf = 10,robust=False,tol=0,write=None):
 
 
 
-def ldos_arpack(intra,num_wf=10,robust=False,tol=0,e=0.0,delta=0.01):
+def ldos_arpack(intra,num_wf=10,robust=False,e=0.0,delta=0.01):
   """Use arpack to calculate hte local density of states at a certain energy"""
   if robust: # go to the imaginary axis for stability
-    eig,eigvec = slg.eigs(intra,k=int(num_wf),which="LM",
-                        sigma=e+1j*delta,tol=tol) 
+    from .algebratk import krylov
+    eig,eigvec = krylov.eigs(intra,int(num_wf),sigma=e+1j*delta)
     eig = eig.real # real part only
   else: # Hermitic Hamiltonian, orthonormal in degenerate levels
-    eig,eigvec = algebra.arpack_eigh(intra,k=int(num_wf),which="LM",
-                                         sigma=e,tol=tol)
+    eig,eigvec = algebra.partial_eigh(intra,int(num_wf),sigma=e)
   d = np.array([0.0 for i in range(intra.shape[0])]) # initialize
   for (v,ie) in zip(eigvec.transpose(),eig): # loop over wavefunctions
     v2 = (np.conjugate(v)*v).real # square of wavefunction
@@ -278,7 +283,7 @@ def ldos_projector(h,e=0.0,**kwargs):
     # nrep=1 is essential: the profile returned by get_ldos_tb is written
     # on an nrep-replicated supercell grid (nrep defaults to 5), and the
     # operator has to live in the Hilbert space of the unit cell instead
-    (x,y,d) = ldos(h,e=e,mode="arpack",silent=True,write=False,nrep=1,
+    (x,y,d) = ldos(h,e=e,mode="arpack",verbose=False,write=False,nrep=1,
             **kwargs)
     inds = np.array(range(len(d))) # indexes
     n = len(d)
@@ -291,7 +296,7 @@ def ldos_density(h,**kwargs):
     """Return a normalized profile with the DOS"""
     # nrep=1 for the same reason as in ldos_projector: this is one value
     # per site of the unit cell, not of an nrep-replicated supercell
-    (x,y,d) = ldos(h,mode="arpack",silent=True,write=False,nrep=1,**kwargs)
+    (x,y,d) = ldos(h,mode="arpack",verbose=False,write=False,nrep=1,**kwargs)
     d = d/np.sum(d) # normalize
     return d
 
@@ -377,9 +382,12 @@ def get_integration_names():
 
 
 def check_integration(integration):
+    """Refuse an unknown integration=, and return its canonical spelling"""
+    integration = keywords.canonical(integration,_integrations) # any case
     if integration not in _integrations:
         raise ValueError("unknown integration '"+str(integration)+"' for "
                 "the LDOS; it must be one of "+str(get_integration_names()))
+    return integration
 
 
 def simplex_ldos(h,energies,integration="triangle",nk=None,delta=0.,
@@ -387,7 +395,7 @@ def simplex_ldos(h,energies,integration="triangle",nk=None,delta=0.,
     """The LDOS of every site at every energy from a simplex integration
     (not "grid"), as a (len(energies),nsites) array, and the band mesh
     that gives the DOS with no new diagonalization"""
-    check_integration(integration)
+    integration = check_integration(integration)
     if integration=="grid":
         raise ValueError("simplex_ldos takes a simplex integration, one of "
                 +str([n for n in get_integration_names() if n!="grid"]))
@@ -402,8 +410,9 @@ def simplex_ldos(h,energies,integration="triangle",nk=None,delta=0.,
             nk=nk,delta=delta,operator=operator,tolerance=tolerance)
 
 
+@keywords.renamed_keywords(silent=keywords.silent_alias)
 def get_ldos_tb(h,e=0.0,delta=None,nrep=5,nk=None,ks=None,mode="arpack",
-             random=False,silent=True,interpolate=False,
+             random=False,verbose=False,interpolate=False,
              operator=None,return_rd = False,
              write=None,integration="grid",tolerance=1e-6,**kwargs):
     """ Calculate LDOS in a tight binding basis
@@ -451,8 +460,10 @@ def get_ldos_tb(h,e=0.0,delta=None,nrep=5,nk=None,ks=None,mode="arpack",
         interpolation with the given tolerance (nk=128 by default). Both
         take an operator with a matrix, and neither takes ks or random.
     """
+    silent = not verbose # print the progress if verbose
+    mode = keywords.canonical(mode,_LDOS_MODES) # any case
     write = filewrite.resolve(write,True) # the call, else the global switch
-    check_integration(integration)
+    integration = check_integration(integration)
     from .utilities import check_delta
     if integration=="grid":
         if delta is None and mode!="KPM": delta = 0.001 # Lorentzian
@@ -508,7 +519,7 @@ def get_ldos_tb(h,e=0.0,delta=None,nrep=5,nk=None,ks=None,mode="arpack",
       if ks is None:
         ks = klist.kmesh(h.dimensionality,nk=nk)
         if random: ks = [np.random.random(3) for k in ks] # random mesh
-      ts = timing.Testimator(title="LDOS",maxite=len(ks),silent=silent)
+      ts = timing.Testimator(title="LDOS",maxiter=len(ks),silent=silent)
       for k in ks: # loop over kpoints
         ts.iterate()
         hk = hkgen(k) # get Hamiltonian
@@ -529,8 +540,8 @@ def get_ldos_tb(h,e=0.0,delta=None,nrep=5,nk=None,ks=None,mode="arpack",
                 "npol, kpm_radius, scale and kpm_prec")
       d = ldos_map(h,[e],ks,delta=delta,operator=operator,**kpm)[0][0]
     else: # not recognized
-      raise ValueError("unknown mode %r; the LDOS accepts 'green', 'arpack', "
-              "'diagonalization' and 'KPM'" % (mode,))
+      raise ValueError("unknown mode %r; the LDOS accepts " % (mode,)
+              +", ".join(repr(m) for m in _LDOS_MODES))
     # write result
     if integration=="grid": d = spatial_dos(h,d) # spatially resolved DOS
     g = h.geometry  # store geometry
@@ -589,7 +600,7 @@ def multi_ldos(h,projection="TB",**kwargs):
 def multi_ldos_tb(h,energies=np.linspace(-1.0,1.0,100),delta=None,
         nrep=3,nk=100,num_bands=20,
         random=False,operator=None,write=None,mode="diagonalization",
-        integration="grid",tolerance=1e-6,**kwargs):
+        integration="grid",tolerance=1e-6,verbose=True,**kwargs):
   """Calculate many LDOS, by diagonalizing the Hamiltonian or from a
   Chebyshev expansion
 
@@ -614,9 +625,12 @@ def multi_ldos_tb(h,energies=np.linspace(-1.0,1.0,100),delta=None,
       diagonalization of the mesh gives the map at every energy, and the
       DOS written beside the maps comes from the same band energies.
       num_bands does not apply to them.
+  verbose: print the progress of the diagonalization and of the files
+      written (True, the default); False prints nothing.
   """
+  mode = keywords.canonical(mode,_MULTI_LDOS_MODES) # any case
   write = filewrite.resolve(write,True) # the call, else the global switch
-  check_integration(integration)
+  integration = check_integration(integration)
   if operator is not None: operator = h.get_operator(operator) # resolve name
   if integration!="grid":
     if mode!="diagonalization":
@@ -644,13 +658,14 @@ def multi_ldos_tb(h,energies=np.linspace(-1.0,1.0,100),delta=None,
               "unexpected arguments "+", ".join(sorted(kwargs)))
     if delta is None: delta = 0.01 # Lorentzian broadening
     (outs,es2,ys) = _multi_ldos_diagonalization(h,energies,delta=delta,
-            nk=nk,num_bands=num_bands,random=random,operator=operator)
+            nk=nk,num_bands=num_bands,random=random,operator=operator,
+            verbose=verbose)
   else:
-    raise ValueError("unknown mode %r; multi_ldos accepts 'diagonalization' "
-            "and 'KPM'" % (mode,))
+    raise ValueError("unknown mode %r; multi_ldos accepts " % (mode,)
+            +", ".join(repr(m) for m in _MULTI_LDOS_MODES))
   out = (h.geometry.x,h.geometry.y,np.array(energies),np.array(outs))
   if not write: return out
-  _write_multi_ldos(h,energies,outs,es2,ys,nrep)
+  _write_multi_ldos(h,energies,outs,es2,ys,nrep,verbose=verbose)
   return out
 
 
@@ -677,15 +692,15 @@ def _multi_ldos_kpm(h,energies,delta=None,nk=100,random=False,
 
 
 def _multi_ldos_diagonalization(h,energies,delta=0.01,nk=100,num_bands=20,
-        random=False,operator=None):
+        random=False,operator=None,verbose=True):
   """The maps of multi_ldos_tb from the eigenstates, one per energy, and
   the DOS they add up to, on a grid ten times finer"""
-  print("Calculating eigenvectors in LDOS")
+  if verbose: print("Calculating eigenvectors in LDOS")
   evals,ds = [],[] # eigenvalues and the weight of each state per orbital
   ks = klist.kmesh(h.dimensionality,nk=nk) # get grid
   if random:
       ks = [np.random.random(3) for k in ks] # random vectors
-      print("RANDOM vectors in LDOS")
+      if verbose: print("RANDOM vectors in LDOS")
   hk = h.get_hk_gen() # get generator
   def get_density(v,k):
       """Weight of this eigenstate on each orbital: |v(a)|^2, or with an
@@ -694,14 +709,14 @@ def _multi_ldos_diagonalization(h,energies,delta=0.01,nk=100,num_bands=20,
       return np.real(np.conjugate(v)*np.asarray(operator(v,k=k)).reshape(-1))
   if h.is_sparse: # sparse Hamiltonian
     from .bandstructure import smalleig
-    print("SPARSE Matrix")
+    if verbose: print("SPARSE Matrix")
     for k in ks: # loop
-      print("Diagonalizing in LDOS, SPARSE mode")
+      if verbose: print("Diagonalizing in LDOS, SPARSE mode")
       e,w = smalleig(hk(k),numw=num_bands,evecs=True,e0=np.mean(energies))
       evals += [ie for ie in e]
       ds += [get_density(iw,k) for iw in w]
   else:
-    print("Diagonalizing in LDOS, DENSE mode")
+    if verbose: print("Diagonalizing in LDOS, DENSE mode")
     # the k-points are diagonalized in batches with the same numba-parallel
     # routine dos.py and ldosmap use, instead of one LAPACK call per k-point
     from .htk.eigenvectors import peigh_bloch
@@ -737,7 +752,7 @@ def _multi_ldos_diagonalization(h,energies,delta=0.01,nk=100,num_bands=20,
   return outs,es2,ys
 
 
-def _write_multi_ldos(h,energies,outs,es2,ys,nrep):
+def _write_multi_ldos(h,energies,outs,es2,ys,nrep,verbose=True):
   """Write the maps of multi_ldos_tb in MULTILDOS, one file per energy,
   their list, DOSMAP.OUT and the DOS"""
   fs.rmdir("MULTILDOS") # remove folder
@@ -747,7 +762,7 @@ def _write_multi_ldos(h,energies,outs,es2,ys,nrep):
   fo = open("MULTILDOS/MULTILDOS.TXT","w") # files with the names
   ie = 0
   for e in energies: # loop over energies
-    print("MULTILDOS for energy",e)
+    if verbose: print("MULTILDOS for energy",e)
     oute = outs[ie] ; ie += 1 # get and increase
     name0 = "LDOS_"+str(e)+"_.OUT" # name of the output
     name = "MULTILDOS/" + name0
@@ -801,16 +816,19 @@ def ldos_finite(h,e=0.0,n=10,nwf=4,delta=0.0001,write=None):
     m[i][i+1] = inter
     m[i+1][i] = interH
   m = bmat(m) # convert to matrix
-  (ene,wfs) = algebra.arpack_eigh(m,k=nwf,which="LM",sigma=0.0) # diagonalize
+  (ene,wfs) = algebra.partial_eigh(m,nwf,sigma=0.0) # diagonalize
   wfs = wfs.transpose() # transpose wavefunctions
   dos = (wfs[0].real)*0.0 # calculate dos
   for (ie,f) in zip(ene,wfs): # loop over waves
     c = 1./(1.+((ie-e)/delta)**2) # calculate coefficient
-    dos += np.abs(f)*c # add contribution
-  odos = spatial_dos(h,dos) # get the spatial distribution
+    dos += (np.abs(f)**2)*c # add contribution, the weight is |psi|^2
+  # the profile has the orbitals of n cells, so it is resummed without the
+  # size check against the single cell h; the resummation only reads the
+  # spin and Nambu structure of h, which the n cells share
+  odos = spatial_dos(h,dos,check=False) # get the spatial distribution
   go = h.geometry.supercell(n) # get the supercell
   if write: write_ldos(go.x,go.y,odos) # write in a file
-  return dos # return the dos
+  return odos # return the dos per site
 
 
 

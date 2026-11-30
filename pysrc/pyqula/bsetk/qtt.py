@@ -87,10 +87,34 @@ References:
   arXiv:2607.00991  quantics cross interpolation of tight-binding
                     Hamiltonians into MPOs
 """
+import random
 import numpy as np
 
 from .interaction import bare_interaction, interaction_at_q
-from .oracle import PairOracle
+from .oracle import PairOracle, quantics_nk
+from .. import keywords
+
+
+# unfolding= of solve_qtt, the order of the bits of the k index on the
+# tensor train. The grid also knows "fused", which puts several bits on one
+# site, and the reconstruction of the amplitudes (_site_to_variable_order)
+# does not support it
+_unfoldings = ("grouped","interleaved")
+
+
+def get_unfolding_names():
+    """Every value unfolding= of solve_qtt accepts"""
+    return sorted(_unfoldings)
+
+
+def check_unfolding(unfolding):
+    """Refuse an unknown unfolding= and return its canonical spelling, in
+    any case"""
+    unfolding = keywords.canonical(unfolding,_unfoldings)
+    if unfolding not in _unfoldings:
+        raise ValueError("unfolding must be one of %s, got %r"%(
+            ", ".join(repr(u) for u in get_unfolding_names()),unfolding))
+    return unfolding
 
 
 def solve_qtt(h,V=None,Q=None,nk=16,nv=None,nc=None,kernel="full",
@@ -116,6 +140,7 @@ def solve_qtt(h,V=None,Q=None,nk=16,nv=None,nc=None,kernel="full",
                 rule of thumb for multivariate quantics functions, so it
                 is a knob rather than a hard-coded choice.
     """
+    unfolding = check_unfolding(unfolding) # any case, before any work
     if screening is not None:
         raise ValueError("solver='qtt' takes a real-space interaction. A "
             "tabulated screened interaction (screening='rpa'/'crpa') has "
@@ -125,7 +150,7 @@ def solve_qtt(h,V=None,Q=None,nk=16,nv=None,nc=None,kernel="full",
             "separately, truncate it with "
             "ScreenedInteraction.get_dict(tol=...), and pass the result "
             "as V=")
-    nk = int(nk)
+    nk = quantics_nk(nk,h.dimensionality) # one number, or one per direction
     if nk&(nk-1)!=0 or nk<2:
         raise ValueError("solver='qtt' needs nk to be a power of two "
             "(the k index is binary encoded, one tensor-train site per "
@@ -150,9 +175,16 @@ def solve_qtt(h,V=None,Q=None,nk=16,nv=None,nc=None,kernel="full",
     W = Wx # the direct term takes the same interaction; see solve.py
     lk = LazyKernel(pb,W,Wx=Wx,kernel=kernel)
     grid = quantics_grid(pb,unfolding=unfolding)
-    dcores = _diagonal_cores(lk,grid,tolerance=tolerance)
-    kcores = _kernel_cores(lk,grid,tolerance=tolerance,
-            maxbonddim=maxbonddim)
+    # the global pivots of the cross interpolation draw from Python's
+    # random module, so it is seeded like the DMRG start below and given
+    # back afterwards: the same call visits the same k-points every time
+    state = random.getstate()
+    random.seed(seed)
+    try:
+        dcores = _diagonal_cores(lk,grid,tolerance=tolerance)
+        kcores = _kernel_cores(lk,grid,tolerance=tolerance,
+                maxbonddim=maxbonddim)
+    finally: random.setstate(state)
     mpo = _mpo_from_cores(grid,[dcores,kcores])
     es,ws = run_dmrg(mpo,grid,neig=neig,nsweep=nsweep,maxdim=maxdim,
             cutoff=cutoff,weight=weight,seed=seed)
@@ -180,10 +212,11 @@ class LazyKernel():
     with F[m,a] = conj(el[m,a]) ho[m,a]. Everything it needs comes from
     PairOracle, which diagonalizes only the k-points actually asked for."""
     def __init__(self,pb,W,Wx=None,kernel="full"):
-        from .kernel import kernel_terms
+        from .kernel import kernel_terms, get_kernel_names
+        from .. import keywords
         self.direct,self.exchange = kernel_terms(kernel)
         self.pairs = pb
-        self.kernel = kernel
+        self.kernel = keywords.canonical(kernel,get_kernel_names())
         self.W = W
         self.Wx = W if Wx is None else Wx
         self.norm = 1.0/pb.nkpoints

@@ -1,9 +1,11 @@
+from .. import keywords
 import numpy as np
 import numba
 from numba import jit,prange
 from .. import algebra
 from .. import parallel
 from .. import gpu
+from ..temperaturetk.defaults import kubo_temperature
 
 
 
@@ -33,12 +35,16 @@ def chiAB_q(h,energies=np.linspace(-3.0,3.0,100),q=[0.,0.,0.],nk=60,
                chi_prec=None, # precision of the Lindhard kernel
                integration="grid", # how the k-sum is done
                eigen=None, # shared diagonalization of the mesh (triangle)
+               broadening="lorentzian", # how delta enters, see below
+               _fdeg=1.0, # weight of a degenerate pair, 0 for Mermin
                ):
     """Compute AB response function
        - energies: energies of the dynamical response
        - q: q-vector of the response
        - nk: number of k-points for the integration
        - delta: imaginary part
+       - T: temperature of the occupations, equal to delta when None
+         (the Kubo family of temperaturetk/defaults.py)
        - A: first operator
        - B: second operator
        - projs: local projection operators
@@ -83,8 +89,30 @@ def chiAB_q(h,energies=np.linspace(-3.0,3.0,100),q=[0.,0.,0.],nk=60,
        as charge conservation requires at q=0 exactly. That is the
        delta -> 0 static limit; when delta resolves the mesh in energy
        differences the degenerate pair overcounts by O(f'/nk), so a
-       converged finite-delta dynamic calculation wants an odd nk, or a
-       mesh without the nesting points (see lindhard_pair).
+       converged finite-delta dynamic calculation wants an odd nk, a
+       mesh without the nesting points (see lindhard_pair), or
+       broadening="mermin" below.
+
+       - broadening: how delta enters, one of get_broadening_names().
+         "lorentzian" (default) puts omega - i*delta in every Lindhard
+         denominator. Its static limit depends on delta, and a mesh through
+         the nesting points mixes it with the delta -> 0 weight of the
+         degenerate pairs (see lindhard_pair). "mermin" is the conserving
+         relaxation-time form of N. D. Mermin, Phys. Rev. B 1, 2362 (1970),
+         on the sites of the lattice: the electrons relax at rate delta
+         toward the local equilibrium that has the same density on every
+         site,
+
+           chi_M(w) = z chi_s [w chi_s + (z - w) chi(z)]^-1 chi(z),
+           z = w - i*delta,
+
+         with chi(z) the Lorentzian response, its degenerate pairs at their
+         finite-delta limit (zero), and chi_s the exact static response
+         (delta -> 0, degenerate pairs at f'). It is chi_s at w=0 for any
+         delta, and chi(z) for |w| >> delta. It takes A = B, a density
+         conserved by h (None, the charge, or "sz" without spin-orbit
+         coupling), mode "matrix", "trace" or "diagonal", integration="grid",
+         imode="mesh" and the CPU.
 
        Whether the Lindhard kernel runs on the CPU (numba) or on the GPU
        (jax) is the package-wide switch of pyqula.gpu. The device path
@@ -95,17 +123,32 @@ def chiAB_q(h,energies=np.linspace(-3.0,3.0,100),q=[0.,0.,0.],nk=60,
     # float, so a Python list (h.get_chi(energies=[0.])) failed to compile;
     # atleast_1d also takes a single frequency given as a number
     energies = np.atleast_1d(np.asarray(energies,dtype=np.float64))
+    integration = keywords.canonical(integration,_integrations) # any case
+    broadening = keywords.canonical(broadening,_broadenings)
+    if broadening not in _broadenings:
+        raise ValueError("unknown broadening '"+str(broadening)+"' of the "
+                "response function; it must be one of "
+                +str(get_broadening_names()))
+    if broadening=="mermin":
+        return _broadenings["mermin"](h,energies=energies,q=q,nk=nk,
+                pAs=pAs,pBs=pBs,delta=delta,T=T,A=A,B=B,projs=projs,
+                imode=imode,ij_mode=ij_mode,mode=mode,chi_prec=chi_prec,
+                integration=integration,eigen=eigen)
     use_gpu = gpu.get_gpu() # the package-wide CPU/GPU switch
     if chi_prec is None: # the fast option where one exists
         chi_prec = "single" if use_gpu else "double"
     if chi_prec not in ["single","double"]:
         raise ValueError("chi_prec must be 'single' or 'double', got "+repr(chi_prec))
     cdtype = np.complex64 if chi_prec=="single" else np.complex128
-    temp = T # redefine
-    if temp is None: temp = delta # as delta
+    temp = kubo_temperature(T,delta) # T=None is T=delta
     hk = h.get_hk_gen() # get generator
+    site_orbitals = None # the default site projectors, as orbital lists
     if pAs is None and pBs is None: # assume in put is A,B,projs
-        if A is None or B is None:
+        if (A is None)!=(B is None): # the identity silently replaced it
+            raise ValueError("chiAB_q needs both operators A and B, or "
+                    "neither (the density response); got A=%r and B=%r"
+                    %(A,B))
+        if A is None:
             A = np.identity(h.intra.shape[0],dtype=np.complex128)
             B = A # initial operator
         else: # generate the operators to be evaluated in the lattice points
@@ -121,6 +164,7 @@ def chiAB_q(h,energies=np.linspace(-3.0,3.0,100),q=[0.,0.,0.],nk=60,
         if projs is None:
             from .. import operators
             projs = [operators.index(h,n=[i]) for i in range(len(h.geometry.r))]
+            site_orbitals = _site_orbitals(projs) # their orbitals, or None
         else:
             ij_mode = "explicit" # do the loop explicitly
         pAs = np.array([pi@A for pi in projs]) # compute these projectors
@@ -164,16 +208,20 @@ def chiAB_q(h,energies=np.linspace(-3.0,3.0,100),q=[0.,0.,0.],nk=60,
         es2,ws2 = algebra.eigh(m2)
         ws2 = np.array(ws2.T,dtype=np.complex128)
         def getAB(Ai,Bj): # compute for a single operator
-            return chiAB_jit(ws1,es1,ws2,es2,energies,Ai,Bj,temp,delta)
+            return chiAB_jit(ws1,es1,ws2,es2,energies,Ai,Bj,temp,delta,_fdeg)
         if mode=="matrix": # return a matrix
             # simplest implementation, not optimal
 #            out = np.array([[getAB(pA,pB) for pA in pAs] for pB in pBs])
             # parallelized (over matrix elements) implementation
             parallel.set_num_threads() # set the number of threads
             out = chiAB_matrix(ws1.astype(cdtype),es1,ws2.astype(cdtype),
-                               es2,energies,pAs_c,pBs_c,temp,delta)
+                               es2,energies,pAs_c,pBs_c,temp,delta,_fdeg)
             return np.array(out,dtype=np.complex128) # array of matrices
         elif mode=="trace": # return the trace
+            if site_orbitals is not None: # default projectors, see below
+                S = _site_average(ws1,ws2,A,B,site_orbitals)
+                return chiAB_weights_jit(es1,es2,energies,S,temp,delta,
+                        _fdeg)
             out = np.array([getAB(pi@A,pi@B) for pi in projs])
             return np.mean(out,axis=0) # sum over the first axis
         elif mode=="diagonal": # return the diagonal elements
@@ -248,6 +296,87 @@ _integrations = {"grid":None, # the Lindhard sum of chiAB_q itself
                  "triangle":_chi_triangle}
 
 
+def _mermin(h,energies,q,nk,pAs,pBs,delta,T,A,B,projs,imode,ij_mode,
+        mode,chi_prec,integration,eigen):
+    """The Mermin response of chiAB_q(broadening="mermin"), see there"""
+    from .. import gpu
+    if integration!="grid" or imode!="mesh" or ij_mode!="explicit" or \
+            eigen is not None or gpu.get_gpu() or chi_prec not in [None,"double"]:
+        raise NotImplementedError("broadening='mermin' is built for "
+                "integration='grid', imode='mesh', ij_mode='explicit' in "
+                "double precision on the CPU, got integration='"
+                +str(integration)+"', imode='"+str(imode)+"', ij_mode='"
+                +str(ij_mode)+"'")
+    if pAs is not None or pBs is not None or projs is not None:
+        raise NotImplementedError("broadening='mermin' takes the local "
+                "densities of the sites; pAs, pBs and projs are not "
+                "implemented with it")
+    if mode not in ["matrix","trace","diagonal"]:
+        raise ValueError("unknown mode '"+str(mode)+"'; the response "
+                "function accepts 'matrix', 'trace' and 'diagonal'")
+    if not delta>0.:
+        raise ValueError("broadening='mermin' needs a relaxation rate "
+                "delta>0, got delta="+str(delta))
+    _require_conserved_density(h,A,B)
+    T = kubo_temperature(T,delta) # as the Lorentzian response
+    kw = dict(q=q,nk=nk,T=T,A=A,B=B,mode="matrix",chi_prec="double")
+    # the Lorentzian response at z = w - i*delta, degenerate pairs at zero
+    (_,chiz) = chiAB_q(h,energies=energies,delta=delta,_fdeg=0.,**kw)
+    # the exact static response: a delta far below every energy difference
+    # of the mesh, with the degenerate pairs at f'
+    (_,chis) = chiAB_q(h,energies=np.array([0.]),delta=1e-10,**kw)
+    chis = chis[0]
+    out = []
+    for (w,cz) in zip(energies,chiz):
+        if w==0.: # the static limit, exact for any delta
+            out.append(chis.copy()) ; continue
+        z = w - 1j*delta
+        mat = w*chis + (z - w)*cz
+        # a density that does not respond at all, the total charge of a
+        # gapped cell at q=0 or of one band, is a null vector of chi_s and
+        # of chi(z) alike, so of mat too, and it gives zero response: a
+        # least-squares solve with a relative cut drops it
+        scale = max(np.max(np.abs(mat)),1e-300)
+        x = np.linalg.lstsq(mat/scale,cz/scale,rcond=1e-10)[0]
+        out.append(z*chis@x)
+    out = np.array(out)
+    if mode=="matrix": return energies,out
+    d = np.array([np.diag(m) for m in out]) # first energy, then i
+    if mode=="diagonal": return energies,d
+    return energies,np.mean(d,axis=1) # trace, the mean over the sites
+
+
+def _require_conserved_density(h,A,B):
+    """Mermin's form relaxes toward a local equilibrium of the density that
+    A=B measures, so that density must be conserved by h"""
+    def matrix(X):
+        if X is None: return None
+        return np.array(algebra.todense(h.get_operator(X).get_matrix()),
+                dtype=np.complex128)
+    a,b = matrix(A),matrix(B)
+    if (a is None) != (b is None) or (a is not None and
+            not np.allclose(a,b)):
+        raise ValueError("broadening='mermin' takes the response of a "
+                "density to itself, A = B, got A="+str(A)+" and B="+str(B))
+    if a is None: return # the charge, always conserved
+    for (d,m) in h.get_multihopping().get_dict().items():
+        m = np.array(algebra.todense(m),dtype=np.complex128)
+        if not np.allclose(a@m,m@a,atol=1e-10):
+            raise ValueError("broadening='mermin' needs a density that the "
+                    "Hamiltonian conserves; A="+str(A)+" does not commute "
+                    "with the hopping of the cell "+str(d)+" (spin-orbit "
+                    "coupling, or an in-plane field, mixes the spins)")
+
+
+_broadenings = {"lorentzian":None, # the Lindhard sum of chiAB_q itself
+                "mermin":_mermin}
+
+
+def get_broadening_names():
+    """Accepted values of broadening= of the response functions"""
+    return list(_broadenings)
+
+
 def get_integration_names():
     """Accepted values of integration= of the response functions"""
     return list(_integrations)
@@ -271,7 +400,7 @@ PAIR_TOL = 1e-14 # a pair is skipped when |fac| < PAIR_TOL*delta, see below
 
 
 @jit(nopython=True,cache=True)
-def lindhard_pair(ea,eb,oa,ob,beta,delta):
+def lindhard_pair(ea,eb,oa,ob,beta,delta,fdeg=1.0):
     """Return (fac,de) for the Lindhard term fac/(de - omega + i*delta) of
     the pair of states a (energy ea, occupation oa) and b (eb, ob).
 
@@ -301,16 +430,19 @@ def lindhard_pair(ea,eb,oa,ob,beta,delta):
     that does not contain the nesting points. The conserving way of
     broadening the Lindhard function, which keeps the static limit at any
     delta, is Mermin's relaxation-time form, N. D. Mermin, Phys. Rev. B 1,
-    2362 (1970), doi:10.1103/PhysRevB.1.2362."""
+    2362 (1970), doi:10.1103/PhysRevB.1.2362, which chiAB_q gives with
+    broadening="mermin". That path passes fdeg=0, the finite-delta limit of
+    a degenerate pair, f'*de/(de - omega + i*delta) -> 0, and takes the
+    static limit f' from a separate static response instead."""
     de = ea - eb
     if np.abs(de)<DEGENERATE_TOL: # degenerate pair
         fp = -beta*oa*(1.-oa) # derivative of the Fermi function
-        return 1j*delta*fp,0.
+        return 1j*delta*fp*fdeg,0.
     return (oa - ob) + 0j,de
 
 
 @jit(nopython=True,cache=True)
-def chiAB_jit(ws1,es1,ws2,es2,omegas,A,B,T,delta):
+def chiAB_jit(ws1,es1,ws2,es2,omegas,A,B,T,delta,fdeg=1.0):
     """Compute the response function for a single (A,B) operator pair.
     A and B are expected to be local operators, like Sz in site 0"""
     cutoff = PAIR_TOL*delta # below it the pair contributes nothing
@@ -325,7 +457,7 @@ def chiAB_jit(ws1,es1,ws2,es2,omegas,A,B,T,delta):
         oi = occs1[i] # first occupation
         for j in range(n): # loop over wavefunctions
             oj = occs2[j] # second occupation
-            fac,de = lindhard_pair(es1[i],es2[j],oi,oj,beta,delta) # occupation factor
+            fac,de = lindhard_pair(es1[i],es2[j],oi,oj,beta,delta,fdeg) # occupation factor
             if np.abs(fac)<cutoff: continue # skip contribution if too small
             fac *= np.sum(np.conjugate(ws1[i])*Aws2[j]) # add the factor
             fac *= np.sum(np.conjugate(ws2[j])*Bws1[i]) # add the factor
@@ -333,8 +465,61 @@ def chiAB_jit(ws1,es1,ws2,es2,omegas,A,B,T,delta):
     return out
 
 
+def _site_orbitals(projs):
+    """The orbitals of every projector, when each one is a diagonal of
+    zeros and ones, as the site projectors of operators.index are; None
+    otherwise"""
+    out = []
+    for p in projs:
+        m = p.get_matrix() if hasattr(p,"get_matrix") else p
+        m = np.array(algebra.todense(m))
+        d = np.diag(m)
+        if np.any(m-np.diag(d)!=0.) or np.any((d!=0.)&(d!=1.)): return None
+        out.append(np.where(d==1.)[0])
+    return out
+
+
+def _site_average(ws1,ws2,A,B,orbitals):
+    """S[a,b] = mean_i <a|P_i A|b><b|P_i B|a>, P_i the projector on the
+    orbitals o_i, with a the states ws1 (at k) and b the states ws2 (at
+    k+q). The Lindhard sum is linear in the product of the two matrix
+    elements, and its factor does not depend on the projector, so the
+    trace mode contracts this average once instead of once per
+    projector: the transforms A@ws2.T and B@ws1.T are made once, and the
+    projected matrix elements are slices of them."""
+    Aw2 = A@ws2.T # (orbital, b)
+    Bw1 = B@ws1.T # (orbital, a)
+    cw1,cw2 = np.conj(ws1),np.conj(ws2)
+    S = np.zeros((ws1.shape[0],ws2.shape[0]),dtype=np.complex128)
+    for o in orbitals:
+        MA = cw1[:,o]@Aw2[o,:] # <a|P_i A|b>
+        MB = cw2[:,o]@Bw1[o,:] # <b|P_i B|a>
+        S += MA*MB.T
+    return S/len(orbitals)
+
+
+@jit(nopython=True,cache=True)
+def chiAB_weights_jit(es1,es2,omegas,S,T,delta,fdeg=1.0):
+    """The Lindhard sum of chiAB_jit with the product of the two matrix
+    elements of the pair (i,j) given as S[i,j]"""
+    cutoff = PAIR_TOL*delta # below it the pair contributes nothing
+    beta = 1./T # thermal broadening
+    out  = np.zeros(omegas.shape[0],dtype=np.complex128) # initialize
+    occs1 = 1./(1. + np.exp(beta*es1)) # occupations
+    occs2 = 1./(1. + np.exp(beta*es2)) # occupations
+    for i in range(len(es1)): # loop over wavefunctions
+        oi = occs1[i] # first occupation
+        for j in range(len(es2)): # loop over wavefunctions
+            oj = occs2[j] # second occupation
+            fac,de = lindhard_pair(es1[i],es2[j],oi,oj,beta,delta,fdeg)
+            if np.abs(fac)<cutoff: continue # skip contribution if too small
+            fac *= S[i,j]
+            out = out + fac*(1./(de - omegas + 1j*delta))
+    return out
+
+
 @jit(nopython=True,parallel=True,cache=True)
-def chiAB_matrix(ws1,es1,ws2,es2,energies,Ais,Bjs,temp,delta):
+def chiAB_matrix(ws1,es1,ws2,es2,energies,Ais,Bjs,temp,delta,fdeg=1.0):
     """Compute the full ChiAB matrix.
     A naive implementation calls chiAB_jit once per (i,j) pair of
     operators, which recomputes the O(n^3) Ai@ws2.T/Bj@ws1.T transforms
@@ -369,7 +554,7 @@ def chiAB_matrix(ws1,es1,ws2,es2,energies,Ais,Bjs,temp,delta):
         for a in range(n): # loop over wavefunctions of ws1
             oa = occs1[a] # first occupation
             for b in range(n): # loop over wavefunctions of ws2
-                fac0,de = lindhard_pair(es1[a],es2[b],oa,occs2[b],beta,delta)
+                fac0,de = lindhard_pair(es1[a],es2[b],oa,occs2[b],beta,delta,fdeg)
                 if np.abs(fac0)<cutoff: continue # skip contribution if too small
                 denom = (fac0*(1./(de - energies + 1j*delta))
                          ).astype(ws1.dtype)
@@ -408,7 +593,7 @@ def chiAB_full_matrix_jit(ws1,es1,ws2,es2,omegas,A,B,T,delta):
         oi = occs1[i] # first occupation
         for j in range(n): # loop over wavefunctions
             oj = occs2[j] # second occupation
-            fac0,de = lindhard_pair(es1[i],es2[j],oi,oj,beta,delta) # occupation factor
+            fac0,de = lindhard_pair(es1[i],es2[j],oi,oj,beta,delta,1.0) # occupation factor
             if np.abs(fac0)<cutoff: continue # skip contribution if too small
             wci = np.conjugate(ws1[i]) # get this wavefunction
             wcj = np.conjugate(ws2[j]) # get this wavefunction
@@ -444,8 +629,11 @@ def chiAB_matrix_ksum(h,ks,q,omegas,A,B,T,delta):
     over kpoints"""
     # this function is currently only implemented for spinful
     # a spinless and Nmabu implementation needs to be done
-    if h.has_eh: raise NotImplementedError("Not implemented for Nambu")
-    if not h.has_spin: raise NotImplementedError("Not implemented for spinless")
+    if h.has_eh: raise NotImplementedError("the full-matrix response "
+            "chiAB_matrix_ksum is not implemented for a Nambu Hamiltonian "
+            "(h.has_eh)")
+    from .. import check
+    check.require_spin(h,"the full-matrix response chiAB_matrix_ksum")
     hk = h.get_hk_gen() # get generator
     n = h.intra.shape[0] # shape
     nk = len(ks) # number of kpoints

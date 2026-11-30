@@ -42,6 +42,45 @@ def bulk2film(hin,n=10):
 
 
 
+def matrix_supercell_geometry(g,M):
+    """The geometry of the supercell of g along the integer matrix M, the
+    one matrix_supercell gives its Hamiltonian, with the record of the cell
+    and the unit-cell site of every site"""
+    from ..supercell import padded_matrix
+    Mf = padded_matrix(M,g.dimensionality) # 3x3, padded with 1
+    # rounded and not truncated, so that a matrix computed in floating
+    # point, with 1.9999999999 for 2, is the matrix of those integers
+    if not np.all(np.abs(Mf-np.round(Mf))<1e-6): # also refuses a nan
+        raise ValueError("the supercell matrix must have integer entries, "
+                "got "+str(Mf.tolist()))
+    return g.get_supercell(np.round(Mf).astype(int),store_primal=True)
+
+
+def volume_supercell(h,ns,**kwargs):
+    """The supercell Hamiltonian of a non-integer factor ns=(n1,n2,1), as
+    h.get_supercell(np.sqrt(7)) asks for it: in 2d the cell of n1*n2 unit
+    cells that Geometry.get_supercell picks for the same factor
+    (supercell.target_angle_volume), built with matrix_supercell.
+
+    The geometry has the lattice vectors of the geometry method, but it is
+    not rotated to put a1 along x: a term of h that depends on direction,
+    a Rashba coupling or an in-plane field, keeps its meaning only in the
+    frame of h"""
+    from ..supercell import target_angle_volume_matrix
+    if h.dimensionality!=2:
+        raise NotImplementedError("a supercell of a non-integer factor "
+                "("+str(list(ns))+") is only implemented in 2d, where it is "
+                "the cell of n1*n2 unit cells; this Hamiltonian is "
+                +str(h.dimensionality)+"-dimensional")
+    volume = ns[0]*ns[1]
+    M = target_angle_volume_matrix(h.geometry,angle=None,volume=volume)
+    if M is None:
+        raise ValueError("no supercell of "+str(volume)+" unit cells was "
+                "found; a supercell of factor "+str(list(ns[0:2]))+" needs "
+                "n1*n2 to be a whole number of unit cells")
+    return matrix_supercell(h,M,**kwargs)
+
+
 def matrix_supercell(hin,M,sparse=True,ncut=None):
     """The supercell Hamiltonian of h along an integer matrix M, with the
     lattice vectors A_S = M A (rows, M of shape 3x3, the identity beyond the
@@ -71,14 +110,7 @@ def matrix_supercell(hin,M,sparse=True,ncut=None):
     h = hin.get_multicell() # a copy
     if h.dimensionality==0: return h
     dim = h.dimensionality
-    from ..supercell import padded_matrix
-    Mf = padded_matrix(M,dim) # 3x3, padded with 1 along missing directions
-    # rounded and not truncated, so that a matrix computed in floating
-    # point, with 1.9999999999 for 2, is the matrix of those integers
-    if not np.all(np.abs(Mf-np.round(Mf))<1e-6): # also refuses a nan
-        raise ValueError("the supercell matrix must have integer entries, "
-                "got "+str(Mf.tolist()))
-    gs = h.geometry.get_supercell(np.round(Mf).astype(int),store_primal=True)
+    gs = matrix_supercell_geometry(h.geometry,M)
     Ms,replicas,primal = get_supercell_map(gs,h.geometry)
     M3,P,Q,n = supercell_shape(Ms,dim)
     Minv = np.linalg.inv(M3.astype(float))

@@ -11,6 +11,14 @@ THERMAL_WINDOW = 20 # max |energy-energy0|/temp the thermal quad below integrate
                      # path, which builds a self-energy interpolant sized
                      # to cover it) don't have to duplicate the magic number.
 
+def _dc_current_tol():
+    """The default tolerance of keldyshtk.current.dc_current, read from
+    its signature rather than repeated here"""
+    import inspect
+    from ..keldyshtk.current import dc_current
+    return inspect.signature(dc_current).parameters["tol"].default
+
+
 def finite_T_didv(self,temp,energy=0.0,keldysh_thermal_mode="direct",**kwargs):
     """Finite temperature dIdV.
 
@@ -63,23 +71,39 @@ def finite_T_didv(self,temp,energy=0.0,keldysh_thermal_mode="direct",**kwargs):
     if keldysh_thermal_mode not in ("direct", "convolution"):
         raise ValueError("keldysh_thermal_mode must be 'direct' or "
                           f"'convolution', got {keldysh_thermal_mode!r}")
-    if keldysh_thermal_mode == "direct" and _both_leads_superconducting(self):
+    # an explicit method="smatrix" asks for the scattering matrix, so the
+    # direct Keldysh evaluation does not apply and the convolution below
+    # is used; dc_current itself takes no method keyword
+    keldysh = (kwargs.get("method", "auto") != "smatrix"
+                   and _both_leads_superconducting(self))
+    if keldysh_thermal_mode == "direct" and keldysh:
+        kwargs.pop("method", None) # auto or keldysh, both are this branch
         delta = kwargs.pop("delta", None)
         if delta is None: delta = self.delta
         dv = kwargs.pop("dv", None)
-        if dv is None: dv = max(abs(energy)*1e-2, 1e-3)
-        # keldysh_didv's default dv is tuned for the T=0 finite difference,
-        # where there is no thermal scale to resolve; at finite temp, a dv
-        # comparable to or larger than temp would smooth away exactly the
-        # thermal structure this mode exists to capture (e.g. temp=1e-3,
-        # voltage=1.0 gives the untouched default dv=1e-2, 10x the thermal
-        # width) -- clamp it well below temp instead.
-        if temp > 0: dv = min(dv, 0.1*temp)
+        if dv is None: # an explicit dv is the caller's choice, and is kept
+            dv_default = max(abs(energy)*1e-2, 1e-3)
+            # keldysh_didv's default dv is tuned for the T=0 finite
+            # difference, where there is no thermal scale to resolve; at
+            # finite temp, a dv comparable to or larger than temp would
+            # smooth away exactly the thermal structure this mode exists
+            # to capture (e.g. temp=1e-3, voltage=1.0 gives the untouched
+            # default dv=1e-2, 10x the thermal width) -- clamp it well
+            # below temp instead.
+            dv = min(dv_default, 0.1*temp) if temp > 0 else dv_default
+            # The finite difference divides the error of the current, a
+            # relative tol, by 2*dv, so a smaller step amplifies it: at
+            # temp=1e-3 and voltage 0.9 the step goes down 90 times and
+            # tol=1e-4 moved G by 2e-2 (bug_audit_10.md, finding 3). The
+            # tolerance is tightened by the same factor, which keeps the
+            # error of G where the default step has it.
+            if dv < dv_default:
+                kwargs["tol"] = kwargs.get("tol", _dc_current_tol())*dv/dv_default
         return keldysh_didv(self, voltage=energy, delta=delta, dv=dv,
                              temperature=temp, **kwargs)
 
     if ("selfenergy_qtci" not in kwargs and kwargs.get("selfenergy_method") == "aaa"
-            and _both_leads_superconducting(self)):
+            and keldysh):
         from ..keldyshtk.current import build_shared_selfenergy
         nmax_max = kwargs.get("nmax_max", 40)
         shared = build_shared_selfenergy(self, abs(energy)+THERMAL_WINDOW*temp,
@@ -87,16 +111,15 @@ def finite_T_didv(self,temp,energy=0.0,keldysh_thermal_mode="direct",**kwargs):
         if shared is not None:
             kwargs = dict(kwargs, selfenergy_qtci=shared)
     if thermalmode=="adaptive":
-        from .fermidirac import fermidirac as FD
+        # G(E,T) = int dE' G(E+E',0) (-df/dE'), with the exact kernel
+        # -df/dE = 1/(4T cosh^2(E/2T)); outside +-THERMAL_WINDOW*temp its
+        # weight is below 1e-8
+        from .fermidirac import dFDdT
         dt = THERMAL_WINDOW # max T range
-        de = temp # energy difference to compute the derivative
-        ### Use simpson integration
         def f(e):
             out = zero_T_didv(self,energy=energy+e,**kwargs)
-            out *= FD(e-de,temp=temp) - FD(e+de,temp=temp)
-            return out/de
-        from ..integration import peak_integrate
-        return quad(f,-dt*temp,dt*temp,epsrel=1e-4,limit=60)[0]/2.
+            return out*dFDdT(e,temp=temp)
+        return quad(f,-dt*temp,dt*temp,epsrel=1e-4,limit=60)[0]
     elif thermalmode=="pm": # poor's man mode
         from .fermidirac import dFDdT
         nT = 45

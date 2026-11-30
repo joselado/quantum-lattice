@@ -85,6 +85,9 @@
 # an external field, a spinless interaction).
 from __future__ import annotations
 import functools
+from .. import keywords
+from .oldnames import chemical_potential_names
+from .oldnames import mean_field_names
 import warnings
 import numpy as np
 import jax
@@ -168,7 +171,8 @@ _MU_BISECTION_STEPS = 100
 
 def mu_for_filling(es, n_occ, T):
     """Chemical potential holding n_occ electrons at temperature T in the
-    spectrum es (any shape), traceable and differentiable.
+    spectrum es (any shape), traceable and differentiable. n_occ may be
+    fractional: the level at the Fermi energy is then partly occupied.
 
     Mirrors spectrum.get_fermi_energy_T, which the numpy engine uses: the
     T=0 cut, midway between the n_occ-th and (n_occ+1)-th level, is kept
@@ -191,10 +195,13 @@ def mu_for_filling(es, n_occ, T):
         return jnp.sum(jax.nn.sigmoid(-(e - mu) / T))
 
     nlev = es_sorted.shape[0]
-    # the two levels either side of the cut, inside the spectrum at either
-    # end; the ends themselves are handled below
-    mu_mid = 0.5 * (es_sorted[jnp.clip(n_occ - 1, 0, nlev - 1)]
-            + es_sorted[jnp.clip(n_occ, 0, nlev - 1)])
+    # the two levels either side of the cut of the rounded count, inside
+    # the spectrum at either end; the ends themselves are handled below.
+    # n_occ need not be a whole number: then the midpoint does not hold it,
+    # and the count is solved, which puts mu in the partly occupied level
+    i_cut = jnp.round(ntarget).astype(jnp.int32)
+    mu_mid = 0.5 * (es_sorted[jnp.clip(i_cut - 1, 0, nlev - 1)]
+            + es_sorted[jnp.clip(i_cut, 0, nlev - 1)])
     exact = jnp.abs(count(mu_mid, es) - ntarget) < 1e-9 * ntarget
     # bisection, outside the derivative
     es_c = jax.lax.stop_gradient(es)
@@ -223,8 +230,8 @@ def mu_for_filling(es, n_occ, T):
     # in spectrum.get_fermi_energy_T; each level then misses exp(-40) of an
     # electron, and mu follows that level
     beyond = jnp.maximum(40. * T, 1e-5)
-    mu = jnp.where(n_occ >= nlev, es_sorted[nlev - 1] + beyond, mu)
-    return jnp.where(n_occ <= 0, es_sorted[0] - beyond, mu)
+    mu = jnp.where(ntarget >= nlev, es_sorted[nlev - 1] + beyond, mu)
+    return jnp.where(ntarget <= 0, es_sorted[0] - beyond, mu)
 
 
 def normal_term_ii_jax(v, dm):
@@ -362,8 +369,8 @@ def build_step_function(hop0, v, ks, dirs, dirs_all, T,
     v_jnp = {d: jnp.asarray(v[d], dtype=jnp.complex128) for d in v}
     T_arr = jnp.asarray(T, dtype=jnp.float64)
     has_filling_target = n_occ_total is not None
-    n_occ_arr = jnp.asarray(n_occ_total if has_filling_target else 0,
-            dtype=jnp.int64)
+    n_occ_arr = jnp.asarray(n_occ_total if has_filling_target else 0.,
+            dtype=jnp.float64)
     core = _get_step_core(tuple(dirs), tuple(dirs_all), n, compute_dd,
             compute_cross, add_dagger, has_filling_target)
 
@@ -382,7 +389,8 @@ def diff_mf_vec(x0, x1):
     return float(jnp.max(jnp.abs(x0 - x1)))
 
 
-def newton_solve(step_vec, x0, maxite=50, tol=1e-10, damping=1.0, verbose=0,
+@keywords.renamed_keywords(maxite='maxiter')
+def newton_solve(step_vec, x0, maxiter=50, tol=1e-10, damping=1.0, verbose=0,
         max_backtrack=30, max_kicks=5, kick_steps=60, kick_mix=0.1):
     """Solve x = step_vec(x) with Newton's method on r(x) = step_vec(x) - x,
     using the exact JAX Jacobian (jax.jacfwd). A full undamped step can
@@ -417,7 +425,7 @@ def newton_solve(step_vec, x0, maxite=50, tol=1e-10, damping=1.0, verbose=0,
     err = float(jnp.max(jnp.abs(r)))
     m = merit(r)
     kicks = 0
-    for ite in range(maxite):
+    for ite in range(maxiter):
         if verbose > 0:
             print("Newton iteration", ite, "error", err)
         if err < tol:
@@ -452,7 +460,7 @@ def newton_solve(step_vec, x0, maxite=50, tol=1e-10, damping=1.0, verbose=0,
             return x, ite, err < tol
         x, fx, r, m = accepted
         err = float(jnp.max(jnp.abs(r)))
-    return x, maxite, err < tol
+    return x, maxiter, err < tol
 
 
 def _backtrack(step_vec, x, dx, m, damping, max_backtrack, merit):
@@ -508,7 +516,8 @@ def _levenberg_marquardt_step(step_vec, x, J, r, m, merit, lam_factor=10.,
     return None
 
 
-def newton_krylov_solve(step_vec, x0, maxite=50, tol=1e-10, damping=1.0,
+@keywords.renamed_keywords(maxite='maxiter')
+def newton_krylov_solve(step_vec, x0, maxiter=50, tol=1e-10, damping=1.0,
         verbose=0, max_backtrack=30, gmres_tol=1e-6, gmres_restart=20,
         gmres_maxiter=None, max_kicks=5, kick_steps=60, kick_mix=0.1):
     """Matrix-free (Jacobian-free) Newton-Krylov: same damped-Newton outer
@@ -553,7 +562,7 @@ def newton_krylov_solve(step_vec, x0, maxite=50, tol=1e-10, damping=1.0,
     err = float(jnp.max(jnp.abs(r)))
     m = merit(r)
     kicks = 0
-    for ite in range(maxite):
+    for ite in range(maxiter):
         if verbose > 0:
             print("Newton-Krylov iteration", ite, "error", err)
         if err < tol:
@@ -573,7 +582,7 @@ def newton_krylov_solve(step_vec, x0, maxite=50, tol=1e-10, damping=1.0,
             return x, ite, err < tol
         x, fx, r, m = accepted
         err = float(jnp.max(jnp.abs(r)))
-    return x, maxite, err < tol
+    return x, maxiter, err < tol
 
 
 def _levenberg_marquardt_step_matrix_free(step_vec, x, r, m, merit,
@@ -617,7 +626,8 @@ def _levenberg_marquardt_step_matrix_free(step_vec, x, r, m, merit,
     return None
 
 
-def levenberg_marquardt_solve(step_vec, x0, maxite=200, tol=1e-8, verbose=0,
+@keywords.renamed_keywords(maxite='maxiter')
+def levenberg_marquardt_solve(step_vec, x0, maxiter=200, tol=1e-8, verbose=0,
         lam0=1e-3, lam_factor=3.0, max_inner_tries=15, lsqr_iter_lim=20):
     """Matrix-free Levenberg-Marquardt on the residual r(x) = step_vec(x) - x,
     i.e. a proper nonlinear-least-squares solver for min ||r(x)||^2 - unlike
@@ -692,7 +702,7 @@ def levenberg_marquardt_solve(step_vec, x0, maxite=200, tol=1e-8, verbose=0,
     with warnings.catch_warnings():
         warnings.filterwarnings("ignore",
                 message=".*Casting complex values to real.*")
-        for ite in range(maxite):
+        for ite in range(maxiter):
             if verbose > 0:
                 print("Levenberg-Marquardt iteration", ite, "error", err,
                         "lambda", lam)
@@ -726,10 +736,11 @@ def levenberg_marquardt_solve(step_vec, x0, maxite=200, tol=1e-8, verbose=0,
             if not accepted:
                 # no damping level tried improved the residual: stuck, stop early
                 return x, ite, err < tol
-        return x, maxite, err < tol
+        return x, maxiter, err < tol
 
 
-def fsolve_solve(step_vec, x0, maxite=2000, tol=1e-8, verbose=0,
+@keywords.renamed_keywords(maxite='maxiter')
+def fsolve_solve(step_vec, x0, maxiter=2000, tol=1e-8, verbose=0,
         kick_steps=60):
     """Solve x = step_vec(x) with scipy.optimize.fsolve (MINPACK hybrj),
     using the exact JAX Jacobian (jax.jacfwd) as fprime. Unlike
@@ -750,7 +761,7 @@ def fsolve_solve(step_vec, x0, maxite=2000, tol=1e-8, verbose=0,
     newton_solve from where it stopped, whose Levenberg-Marquardt steps and
     kicks leave that point: 4/4 of those seeds then converge.
 
-    MINPACK counts function evaluations, not iterations: maxite is passed
+    MINPACK counts function evaluations, not iterations: maxiter is passed
     as maxfev, and the count returned (scf.iterations) is nfev, plus the
     outer iterations of newton_solve when it took over. kick_steps is the
     length of newton_solve's kicks there."""
@@ -766,24 +777,25 @@ def fsolve_solve(step_vec, x0, maxite=2000, tol=1e-8, verbose=0,
         return np.asarray(jac_fn(jnp.asarray(x_np)) - eye)
 
     x_sol, infodict, ier, mesg = fsolve(func, np.asarray(x0), fprime=jac,
-            full_output=True, maxfev=maxite, xtol=tol)
+            full_output=True, maxfev=maxiter, xtol=tol)
     nfev = infodict["nfev"]
     if verbose > 0:
         print("fsolve: nfev", nfev, "njev", infodict.get("njev"), "ier",
                 ier, mesg)
     # ier 4 and 5 are the two "not making good progress" stops; any other
     # means converged (1), out of budget (2) or at xtol (3)
-    if ier in (4, 5) and nfev < maxite:
+    if ier in (4, 5) and nfev < maxiter:
         if verbose > 0:
             print("fsolve stalled, continuing with newton_solve")
         x, ite, converged = newton_solve(step_vec, jnp.asarray(x_sol),
-                maxite=maxite - nfev, tol=tol, verbose=verbose,
+                maxiter=maxiter - nfev, tol=tol, verbose=verbose,
                 kick_steps=kick_steps)
         return x, nfev + ite, converged
     return jnp.asarray(x_sol), nfev, ier == 1
 
 
-def fixed_point_solve(step_fn, x0, mu, dirs, n, mix=0.3, maxite=2000, tol=1e-5,
+@keywords.renamed_keywords(maxite='maxiter')
+def fixed_point_solve(step_fn, x0, mu, dirs, n, mix=0.3, maxiter=2000, tol=1e-5,
         verbose=0, callback_mf=None):
     """Linear-mixing fixed point, mirrors densitydensity.generic_densitydensity
     with solver="plain". mu is ignored by step_fn (in favor of an internally
@@ -794,7 +806,7 @@ def fixed_point_solve(step_fn, x0, mu, dirs, n, mix=0.3, maxite=2000, tol=1e-5,
     jax.jacfwd trace, which is why solver="newton" rejects it."""
     x = x0
     cur_mu = mu
-    for ite in range(maxite):
+    for ite in range(maxiter):
         xnew, dm, es, occ, cur_mu = step_fn(x, cur_mu)
         if callback_mf is not None:
             mfnew_np = {d: np.asarray(m) for d, m in
@@ -809,10 +821,11 @@ def fixed_point_solve(step_fn, x0, mu, dirs, n, mix=0.3, maxite=2000, tol=1e-5,
             # x itself, whose residual was just measured, not the mixed one
             return x, cur_mu, ite, True
         x = (1 - mix) * x + mix * xnew
-    return x, cur_mu, maxite, False
+    return x, cur_mu, maxiter, False
 
 
-def lbfgs_solve(loss_fn, x0, maxite=2000, tol=1e-5, verbose=0, gtol=None):
+@keywords.renamed_keywords(maxite='maxiter')
+def lbfgs_solve(loss_fn, x0, maxiter=2000, tol=1e-5, verbose=0, gtol=None):
     """Minimize loss_fn (any JAX-differentiable scalar function of x) with
     scipy.optimize.minimize's L-BFGS-B, using jax.grad (via
     jax.value_and_grad) for the exact gradient.
@@ -895,7 +908,7 @@ def lbfgs_solve(loss_fn, x0, maxite=2000, tol=1e-5, verbose=0, gtol=None):
         warnings.filterwarnings("ignore",
                 message=".*Casting complex values to real.*")
         res = minimize(func, np.asarray(x0), jac=True, method="L-BFGS-B",
-                options=dict(maxiter=maxite, gtol=gtol, ftol=0.0))
+                options=dict(maxiter=maxiter, gtol=gtol, ftol=0.0))
     if verbose > 0:
         print("L-BFGS-B:", res.message, "nit", res.nit, "nfev", res.nfev)
     return jnp.asarray(res.x), int(res.nit)
@@ -908,17 +921,17 @@ def lbfgs_solve(loss_fn, x0, maxite=2000, tol=1e-5, verbose=0, gtol=None):
 # residual at the returned x (lbfgs, whose L-BFGS-B stops on a gradient norm).
 
 def _run_newton(step_jit, step_vec, x0, mu, o):
-    return newton_solve(step_vec, x0, maxite=o.maxite, tol=o.maxerror,
+    return newton_solve(step_vec, x0, maxiter=o.maxiter, tol=o.maxerror,
             verbose=o.verbose, kick_steps=o.kick_steps)
 
 
 def _run_fsolve(step_jit, step_vec, x0, mu, o):
-    return fsolve_solve(step_vec, x0, maxite=o.maxite, tol=o.maxerror,
+    return fsolve_solve(step_vec, x0, maxiter=o.maxiter, tol=o.maxerror,
             verbose=o.verbose, kick_steps=o.kick_steps)
 
 
 def _run_newton_krylov(step_jit, step_vec, x0, mu, o):
-    return newton_krylov_solve(step_vec, x0, maxite=o.maxite, tol=o.maxerror,
+    return newton_krylov_solve(step_vec, x0, maxiter=o.maxiter, tol=o.maxerror,
             verbose=o.verbose, gmres_tol=o.gmres_tol,
             gmres_restart=o.gmres_restart, kick_steps=o.kick_steps)
 
@@ -928,20 +941,20 @@ def _run_fixed_point(step_jit, step_vec, x0, mu, o):
     # step_jit(x, mu) call in solve_scf, so it is dropped here
     mix = 0.3 if o.mix is None else o.mix # mix=None means not given
     x, _, ite, converged = fixed_point_solve(step_jit, x0, mu, o.dirs, o.n,
-            mix=mix, maxite=o.maxite, tol=o.maxerror, verbose=o.verbose,
+            mix=mix, maxiter=o.maxiter, tol=o.maxerror, verbose=o.verbose,
             callback_mf=o.callback_mf)
     return x, ite, converged
 
 
 def _run_lbfgs(step_jit, step_vec, x0, mu, o):
     residual_loss = jax.jit(lambda x: jnp.sum((step_vec(x) - x) ** 2))
-    x, ite = lbfgs_solve(residual_loss, x0, maxite=o.maxite, tol=o.maxerror,
+    x, ite = lbfgs_solve(residual_loss, x0, maxiter=o.maxiter, tol=o.maxerror,
             verbose=o.verbose)
     return x, ite, None
 
 
 def _run_levenberg_marquardt(step_jit, step_vec, x0, mu, o):
-    return levenberg_marquardt_solve(step_vec, x0, maxite=o.maxite,
+    return levenberg_marquardt_solve(step_vec, x0, maxiter=o.maxiter,
             tol=o.maxerror, verbose=o.verbose)
 
 
@@ -951,7 +964,7 @@ def _run_broyden_mixing(step_jit, step_vec, x0, mu, o):
     # mix is the mixing factor of the linear warm-up, as in the numpy
     # engine; when not given, broyden_mixing_solve's own lam applies
     bm_kwargs = dict() if o.mix is None else dict(lam=o.mix)
-    x, ite, converged = broyden_mixing_solve(step_vec, x0, maxite=o.maxite,
+    x, ite, converged = broyden_mixing_solve(step_vec, x0, maxiter=o.maxiter,
             tol=o.maxerror, verbose=o.verbose, **bm_kwargs)
     return jnp.asarray(x), ite, converged
 
@@ -1021,7 +1034,7 @@ class SolverOptions:
         self.__dict__.update(kwargs)
 
 
-def solve_scf(step_jit, x0, mu, dirs, n, solver, maxite, maxerror, mix,
+def solve_scf(step_jit, x0, mu, dirs, n, solver, maxiter, maxerror, mix,
         verbose, gmres_tol, gmres_restart, callback_mf=None, kick_steps=60):
     """Shared solver dispatch for generic_densitydensity_jax's and
     vjinteraction_jax.generic_vjinteraction_jax's use_jax=True paths --
@@ -1056,7 +1069,7 @@ def solve_scf(step_jit, x0, mu, dirs, n, solver, maxite, maxerror, mix,
                 % (kick_steps,))
     if callback_mf is not None and name not in _SOLVERS_WITH_CALLBACK_MF:
         raise NotImplementedError("solver=%r cannot apply "
-                "callback_mf/constrains (they need concrete numpy "
+                "callback_mf/constraints (they need concrete numpy "
                 "arrays each iteration, incompatible with jax tracing); "
                 "use solver=\"fixed_point\" instead" % (solver,))
     # not wrapped in jax.jit here: step_jit already dispatches into the
@@ -1064,7 +1077,7 @@ def solve_scf(step_jit, x0, mu, dirs, n, solver, maxite, maxerror, mix,
     # (see there), and jax.jacfwd/jvp/vjp/grad trace through a plain Python
     # function calling an already-jitted one without trouble
     step_vec = lambda x: step_jit(x, mu)[0]
-    options = SolverOptions(dirs=dirs, n=n, maxite=maxite, maxerror=maxerror,
+    options = SolverOptions(dirs=dirs, n=n, maxiter=maxiter, maxerror=maxerror,
             mix=mix, verbose=verbose, gmres_tol=gmres_tol,
             gmres_restart=gmres_restart, callback_mf=callback_mf,
             kick_steps=kick_steps)
@@ -1082,13 +1095,15 @@ def solve_scf(step_jit, x0, mu, dirs, n, solver, maxite, maxerror, mix,
     return x, final_mu, ite, bool(converged), dm, es, occ, residual
 
 
-def generic_densitydensity_jax(h0, mf=None, v=None, nk=8, mu=0.0,
-        filling=None, T=None, mix=None, maxerror=1e-5, maxite=2000,
+@chemical_potential_names
+@mean_field_names
+def generic_densitydensity_jax(h0, mf=None, v=None, nk=8, fermi=0.0,
+        filling=None, T=None, mix=None, tol=1e-5, maxiter=2000,
         solver="newton", compute_dd=True, compute_cross=True,
         add_dagger=True, verbose=0, callback_mf=None,
         gmres_tol=1e-6, gmres_restart=20, kick_steps=60, **kwargs):
     """JAX-differentiable analogue of densitydensity.generic_densitydensity.
-    maxite defaults to 2000 (the numpy engine's is 1000) since
+    maxiter defaults to 2000 (the numpy engine's is 1000) since
     plain linear mixing from a cold/random start can need many hundreds of
     iterations at tight tolerance - see the "fixed_point" cases in the
     benchmark. solver="newton" converges in a handful of iterations when it
@@ -1105,6 +1120,8 @@ def generic_densitydensity_jax(h0, mf=None, v=None, nk=8, mu=0.0,
     # used to be dropped here in silence, so a misspelled kick_steps ran
     # with the default. integration="ed" is what the spinless
     # get_mean_field_hamiltonian always passes, and the only backend
+    maxerror = tol # the convergence threshold of the loop
+    mu = fermi # the chemical potential, when filling is None
     integration = kwargs.pop("integration", "ed")
     if integration != "ed":
         raise NotImplementedError("use_jax=True computes the density "
@@ -1159,8 +1176,11 @@ def generic_densitydensity_jax(h0, mf=None, v=None, nk=8, mu=0.0,
     n_occ_total = None
     if filling is not None:
         n_tot = n * ks.shape[0]
-        n_occ_total = int(round(filling * n_tot))
-        n_occ_total = min(max(n_occ_total, 0), n_tot) # every state, or none
+        # not rounded: between two whole numbers of states the level at
+        # the Fermi energy is partly occupied, as in
+        # spectrum.get_fermi_energy_T
+        n_occ_total = float(filling * n_tot)
+        n_occ_total = min(max(n_occ_total, 0.), float(n_tot)) # every state, or none
     # not wrapped in an extra jax.jit: build_step_function's returned
     # closure already dispatches into a cached, once-jitted core shared
     # across every call with this same structural shape -- see
@@ -1168,7 +1188,7 @@ def generic_densitydensity_jax(h0, mf=None, v=None, nk=8, mu=0.0,
     step_jit = build_step_function(hop0, v, ks, dirs, dirs_all, T,
             compute_dd, compute_cross, add_dagger, n_occ_total=n_occ_total)
     x, final_mu, ite, converged, dm, es, occ, residual = solve_scf(step_jit, x0, mu,
-            dirs, n, solver, maxite, maxerror, mix, verbose, gmres_tol,
+            dirs, n, solver, maxiter, maxerror, mix, verbose, gmres_tol,
             gmres_restart, callback_mf=callback_mf, kick_steps=kick_steps)
     mf_final = unflatten_mf(x, dirs, n)
     dm_np = {d: np.asarray(dm[d]) for d in dirs}
@@ -1223,17 +1243,20 @@ def generic_densitydensity_jax(h0, mf=None, v=None, nk=8, mu=0.0,
     return scf
 
 
-def densitydensity_jax(h, filling=0.5, mu=None, verbose=0, **kwargs):
+@chemical_potential_names
+@mean_field_names
+def densitydensity_jax(h, filling=0.5, fermi=None, verbose=0, **kwargs):
     """JAX drop-in for densitydensity.densitydensity"""
+    mu = fermi # the fixed chemical potential, None finds it from filling
     if h.has_eh:
         raise NotImplementedError("use_jax=True does not support the "
                 "anomalous/BdG mean field yet; use the default (numpy) engine")
     h = h.get_multicell()
     h = h.get_dense()
     if mu is not None:
-        return generic_densitydensity_jax(h, mu=mu, filling=None,
+        return generic_densitydensity_jax(h, fermi=mu, filling=None,
                 verbose=verbose, **kwargs)
     else:
-        return generic_densitydensity_jax(h, mu=0.0, filling=filling,
+        return generic_densitydensity_jax(h, fermi=0.0, filling=filling,
                 verbose=verbose, solver=kwargs.pop("solver", "fixed_point"),
                 **kwargs)

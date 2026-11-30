@@ -142,11 +142,26 @@ def non_orthogonal_supercell(gin,m,ncheck=2,mode="fill"):
       if len(rs1)==len(rs3): break
       rs3 = np.array(rs1) 
     go.r = np.array(rs1) # store new positions
-    if go.has_sublattice: go.get_sublattice()
+    # each site keeps the sublattice of the site it replicates, as in the
+    # fill mode; recomputing it with get_sublattice would refuse a lattice
+    # that is not bipartite (kagome) and lose a sublattice given by hand
+    if go.has_sublattice: go.sublattice = replica_sublattice(g,go.r)
   go.r2xyz() # update coordinates
   go.center()
   go.get_fractional()
   return go # return new geometry
+
+
+def replica_sublattice(g,rs):
+  """Sublattice of the positions rs, each one a replica of a site of g
+  shifted by a lattice vector of g"""
+  L = algebra.inv(np.array([g.a1,g.a2,g.a3]).T) # to fractional coordinates
+  d = (rs@L.T)[:,None,:] - (g.r@L.T)[None,:,:] # every pair of sites
+  same = np.all(np.abs(d-np.round(d))<1e-6,axis=2) # differ by a lattice vector
+  if not np.all(np.any(same,axis=1)):
+    raise ValueError("a site of the supercell is not a replica of a site "
+            "of the unit cell, so its sublattice is not defined")
+  return np.array(g.sublattice)[np.argmax(same,axis=1)]
 
 
 def search_box(g,m,d0,d1):
@@ -219,21 +234,62 @@ def return_unique(rs1,rs2):
 
 
 
-def target_angle_volume(g,angle=None,n=5,volume=None,same_length=False):
-    """Return a supercell, targetting a certain new angle between vectors"""
+def is_whole(x,tol=1e-5):
+    """True when the number x is an integer up to tol, as 7.0, np.sqrt(49)
+    or the 51.99999999999999 of np.sqrt(52)**2"""
+    return abs(x-np.round(x))<=tol
+
+
+def target_angle_volume_matrix(g,angle=None,n=5,volume=None,
+        same_length=False):
+    """The integer matrix M of the supercell A_S = M A that
+    target_angle_volume builds, searched among the entries from -n to n,
+    or None when no candidate has the requested angle, length and volume.
+
+    With a volume and no other constraint the search is widened when the
+    window finds nothing: a cell of V unit cells always has one matrix with
+    entries up to 2 sqrt(V)+1, [[m,1],[m^2-V,m]] with m the integer just
+    above sqrt(V). The default window decides the cell whenever it finds one,
+    so the cells it returned before are unchanged"""
     if g.dimensionality!=2: # only for 2d
       raise ValueError("target_angle_volume is only implemented for 2d "
               "geometries")
+    if volume is not None and not is_whole(volume):
+      raise ValueError("a supercell holds a whole number of unit cells, "
+              "but "+str(volume)+" were asked for; a factor f in "
+              "g.get_supercell(f) asks for f^2 cells, so use np.sqrt(N) "
+              "for a cell of N unit cells")
+    M = _search_supercell_matrix(g,angle=angle,n=n,volume=volume,
+            same_length=same_length)
+    if M is None and volume is not None and angle is None and not same_length:
+      nw = int(np.ceil(2*np.sqrt(volume)))+1 # holds [[m,1],[m^2-V,m]]
+      if nw>n:
+        M = _search_supercell_matrix(g,angle=angle,n=nw,volume=volume,
+                same_length=same_length)
+    return M
+
+
+def _search_supercell_matrix(g,angle=None,n=5,volume=None,
+        same_length=False):
+    """The search of target_angle_volume_matrix in the window -n to n"""
     a1 = g.a1
     a2 = g.a2
     def getm(): # get the matrix
-      # evaluate every (i,j,k,l) candidate at once with numpy instead of
-      # calling np.cross/np.linalg.norm once per candidate inside a
+      # evaluate the (j,k,l) candidates of each i at once with numpy instead
+      # of calling np.cross/np.linalg.norm once per candidate inside a
       # python quadruple loop (this used to dominate the cost of every
-      # angle/volume-targeted supercell search)
+      # angle/volume-targeted supercell search); one i at a time keeps the
+      # memory at (2n+1)^3 candidates for the wide window of a large volume
       rng = np.arange(-n,n+1)
-      I,J,K,L = np.meshgrid(rng,rng,rng,rng,indexing="ij")
-      I = I.ravel() ; J = J.ravel() ; K = K.ravel() ; L = L.ravel()
+      found = [] # (key, matrix) of every candidate that passes
+      for i in rng: # one slice of the first index at a time, for memory
+        found += candidates(i,rng)
+      if len(found)==0: return None # nothng found
+      return min(found)[1] # the best candidate
+    def candidates(i,rng):
+      J,K,L = np.meshgrid(rng,rng,rng,indexing="ij")
+      J = J.ravel() ; K = K.ravel() ; L = L.ravel()
+      I = np.full(J.shape,i)
       a1n = I[:,None]*a1[None,:] + J[:,None]*a2[None,:] # shape (ncand,3)
       a2n = K[:,None]*a1[None,:] + L[:,None]*a2[None,:] # shape (ncand,3)
       v0 = lg.norm(np.cross(a1,a2))
@@ -251,7 +307,6 @@ def target_angle_volume(g,angle=None,n=5,volume=None,same_length=False):
       if volume is not None: # target such volume
         mask &= np.abs(v-volume)<=1e-6
       idx = np.where(mask)[0]
-      if len(idx)==0: return None # nothng found
       # among the candidates that satisfy the constraints, keep the most
       # compact cell: smallest volume first, then the shortest pair of
       # lattice vectors, then the least skewed pair. Ranking by volume
@@ -277,9 +332,15 @@ def target_angle_volume(g,angle=None,n=5,volume=None,same_length=False):
         vi = () if volume is not None else (float(v[i]),)
         return vi + (round(float(l2sum[i]),8),round(float(skew[i]),8),
                 int(I[i]),int(J[i]),int(K[i]),int(L[i]))
-      i0 = min(idx,key=cellkey) # the best candidate
-      return [[int(I[i0]),int(J[i0]),0],[int(K[i0]),int(L[i0]),0],[0,0,1]]
-    out = getm() # get rotation matrix
+      return [(cellkey(i0),[[int(I[i0]),int(J[i0]),0],
+                  [int(K[i0]),int(L[i0]),0],[0,0,1]]) for i0 in idx]
+    return getm()
+
+
+def target_angle_volume(g,angle=None,n=5,volume=None,same_length=False):
+    """Return a supercell, targetting a certain new angle between vectors"""
+    out = target_angle_volume_matrix(g,angle=angle,n=n,volume=volume,
+            same_length=same_length) # the supercell matrix
     if out is None: # no supercell found
       raise ValueError("no supercell with the requested angle or volume was "
               "found; increase n")

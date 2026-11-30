@@ -4,10 +4,12 @@
 # (shg_conductivity) -- read that first; this module only holds the
 # machinery, plus the length-gauge second-order conductivity at two
 # frequencies (sigma2_length), the independent check of the photocurrents.
+from .. import keywords
 import numpy as np
 from numba import jit, prange
 
 from .. import parallel
+from ..temperaturetk.defaults import kubo_temperature
 from ..htk.eigenvectors import hk_matrix_batch, parallel_diagonalization
 from . import kubo
 
@@ -392,16 +394,18 @@ def shg_conductivity(h,energies=None,nk=20,T=None,delta=0.1,
     conductivity.shg_conductivity for the documentation"""
     if energies is None: energies = np.linspace(0.,4.,100)
     energies = np.array(energies,dtype=np.float64)
-    if T is None: T = delta # same default as kubo.optical_conductivity
+    T = kubo_temperature(T,delta) # T=None is T=delta
     single = isinstance(components,str)
     if components is None: components = _all_components
     if single: components = [components]
     _check_hamiltonian(h,delta)
+    gauge = keywords.canonical(gauge,_gauges) # any case
     if gauge not in _gauges: raise ValueError("unknown gauge "+repr(gauge)
             +", accepted values are "+", ".join(sorted(_gauges)))
     if gauge=="length" and T>0.: raise ValueError("the length-gauge path "
             "leaves out the Fermi-surface terms and is exact only for a cold "
             "insulator: it needs T=0, got T="+str(T))
+    integration = keywords.canonical(integration,_integrations) # any case
     if integration not in _integrations: raise ValueError("unknown "
             "integration "+repr(integration)+" for the second-harmonic "
             "conductivity, accepted values are "
@@ -411,8 +415,12 @@ def shg_conductivity(h,energies=None,nk=20,T=None,delta=0.1,
             "conductivity is only implemented in the velocity gauge, got "
             "gauge="+repr(gauge))
     trip = _triplets(components)[0]
-    s = _integrations[integration](h,energies,nk,T,delta,trip,gauge,
-            degeneracy_tol,tolerance=tolerance)
+    # a component with an index on an axis with no bond is exactly zero,
+    # so only the others are computed
+    keep = kubo.nonflat_components(h,trip)
+    s = np.zeros((len(energies),len(trip)),dtype=np.complex128)
+    if keep: s[:,keep] = _integrations[integration](h,energies,nk,T,delta,
+            [trip[i] for i in keep],gauge,degeneracy_tol,tolerance=tolerance)
     out = {comp:s[:,i] for (i,comp) in enumerate(components)}
     if single: return energies,out[components[0]]
     return energies,out

@@ -215,7 +215,7 @@ def show_dos():
   check_parallel() # check if there is parallelization
   name = qtwrap.getbox("mode_dos") # mode of the DOS
   if name=="KPM":
-    h.get_dos(use_kpm=True,nk=nk,ntries=1,scale=scale,delta=5*delta,
+    h.get_dos(mode="KPM",nk=nk,ntries=1,scale=scale,delta=5*delta,
             energies=np.linspace(-5.0,5.0,int(20./delta)))
   elif name=="Lowest":
     # sparse (ARPACK) diagonalization keeping only the numw_dos eigenvalues

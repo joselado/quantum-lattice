@@ -25,6 +25,9 @@
 # verified numerically against the Pauli matrices.
 
 import numpy as np
+from .oldnames import chemical_potential_names
+from .oldnames import mean_field_names, exchange_names
+from .. import keywords
 
 from .. import specialhopping
 from ..multihopping import MultiHopping
@@ -86,19 +89,19 @@ def _build_v(h, J1=0.0, J2=0.0, J3=0.0, Jr=None, nd=None, rcut=None):
     return v
 
 
-def _callback_mf_constrains(h, constrains):
-    if not constrains: return None
+def _callback_mf_constrains(h, constraints):
+    if not constraints: return None
     from . import mfconstrains
     def callback_mf(mf):
-        return mfconstrains.enforce_constrains(mf, h, constrains)
+        return mfconstrains.enforce_constrains(mf, h, constraints)
     return callback_mf
 
 
 def _compose_callbacks(a, b):
     """Return a function applying `a` then `b`, skipping whichever of the
     two is None. Used to let an externally-supplied callback_mf (e.g. the
-    lab-frame constrains wrapper built by _rotated_axis_exchange) compose
-    with the one SzSz derives from its own `constrains` argument, instead
+    lab-frame constraints wrapper built by _rotated_axis_exchange) compose
+    with the one SzSz derives from its own `constraints` argument, instead
     of one silently overriding the other."""
     if a is None: return b
     if b is None: return a
@@ -107,7 +110,8 @@ def _compose_callbacks(a, b):
     return combined
 
 
-def SzSz(h, J1=0.0, J2=0.0, J3=0.0, Jr=None, constrains=[], callback_mf=None,
+@mean_field_names
+def SzSz(h, J1=0.0, J2=0.0, J3=0.0, Jr=None, constraints=[], callback_mf=None,
         **kwargs):
     """Self-consistent Hartree-Fock mean field for a
     H = sum J1/J2/J3 (+ Jr(r)) Sz_i Sz_j
@@ -128,7 +132,7 @@ def SzSz(h, J1=0.0, J2=0.0, J3=0.0, Jr=None, constrains=[], callback_mf=None,
     if not h.has_spin: return NotImplemented # only for spinful systems
     h = h.get_multicell().get_dense()
     v = _build_v(h, J1, J2, J3, Jr)
-    constrain_cb = _callback_mf_constrains(h, constrains)
+    constrain_cb = _callback_mf_constrains(h, constraints)
     callback_mf = _compose_callbacks(constrain_cb, callback_mf)
     scf = densitydensity(h, v=v, callback_mf=callback_mf, **kwargs)
     if getattr(scf, "hamiltonian", None) is not None:
@@ -185,30 +189,30 @@ def _rotate_mf_guess(h0, axis, mf, **fwd):
     return {d: _gsr(m, **fwd) for (d, m) in mf.items()}
 
 
-def _rotated_constrains_callback(h0, constrains, fwd, bwd, callback_mf=None):
-    """Build a callback_mf that enforces `constrains` in the LAB frame (as
+def _rotated_constrains_callback(h0, constraints, fwd, bwd, callback_mf=None):
+    """Build a callback_mf that enforces `constraints` in the LAB frame (as
     the user expects -- e.g. "no_offplane_magnetism" meaning the real z
     axis) even though the mean field iterate SzSz(hr,...) actually mixes
     lives in the internally-rotated frame where `axis` is the computational
-    z axis. Passing `constrains` straight through to the inner SzSz call
+    z axis. Passing `constraints` straight through to the inner SzSz call
     would enforce it against the ROTATED frame's z axis instead -- e.g.
     "no_offplane_magnetism" under SxSx would silently constrain the
     physical x component (computational z in that frame), not z.
 
     A caller's own `callback_mf`, which SzSz accepts too, is applied in the
-    lab frame as well, after the constrains."""
-    if not constrains and callback_mf is None: return None
+    lab frame as well, after the constraints."""
+    if not constraints and callback_mf is None: return None
     from . import mfconstrains
     def callback_rot(mf_rot):
         mf_lab = _rotate_dict(mf_rot, **bwd) # mf lives in Hamiltonian convention
-        if constrains:
-            mf_lab = mfconstrains.enforce_constrains(mf_lab, h0, constrains)
+        if constraints:
+            mf_lab = mfconstrains.enforce_constrains(mf_lab, h0, constraints)
         if callback_mf is not None: mf_lab = callback_mf(mf_lab)
         return _rotate_dict(mf_lab, **fwd) # back into the rotated SCF's frame
     return callback_rot
 
 
-def _rotated_axis_exchange(h, axis, J1, J2, J3, Jr, constrains, **kwargs):
+def _rotated_axis_exchange(h, axis, J1, J2, J3, Jr, constraints, **kwargs):
     fwd = _AXIS_ROTATION[axis]
     bwd = dict(fwd); bwd["angle"] = -fwd["angle"]
     h0 = h.get_multicell().get_dense() # keep the original, unrotated reference
@@ -219,7 +223,7 @@ def _rotated_axis_exchange(h, axis, J1, J2, J3, Jr, constrains, **kwargs):
     hr.global_spin_rotation(**fwd) # rotate so that `axis` becomes computational z
     mf0 = kwargs.pop("mf", None)
     mf_rot = _rotate_mf_guess(h0, axis, mf0, **fwd)
-    callback_mf = _rotated_constrains_callback(h0, constrains, fwd, bwd,
+    callback_mf = _rotated_constrains_callback(h0, constraints, fwd, bwd,
             callback_mf=kwargs.pop("callback_mf", None))
     scf = SzSz(hr, J1, J2, J3, Jr, mf=mf_rot, callback_mf=callback_mf, **kwargs)
     if scf.hamiltonian is not None:
@@ -237,7 +241,8 @@ def _rotated_axis_exchange(h, axis, J1, J2, J3, Jr, constrains, **kwargs):
     return scf
 
 
-def SxSx(h, J1=0.0, J2=0.0, J3=0.0, Jr=None, constrains=[], **kwargs):
+@mean_field_names
+def SxSx(h, J1=0.0, J2=0.0, J3=0.0, Jr=None, constraints=[], **kwargs):
     """Self-consistent Hartree-Fock mean field for a
     H = sum J1/J2/J3 (+ Jr(r)) Sx_i Sx_j
     spin-spin interaction. Implemented by rotating the problem so that x
@@ -246,10 +251,11 @@ def SxSx(h, J1=0.0, J2=0.0, J3=0.0, Jr=None, constrains=[], **kwargs):
     (Nambu, h.has_eh=True) Hamiltonians too: global_spin_rotation already
     handles the Nambu case correctly (see its docstring)."""
     if not h.has_spin: return NotImplemented
-    return _rotated_axis_exchange(h, "x", J1, J2, J3, Jr, constrains, **kwargs)
+    return _rotated_axis_exchange(h, "x", J1, J2, J3, Jr, constraints, **kwargs)
 
 
-def SySy(h, J1=0.0, J2=0.0, J3=0.0, Jr=None, constrains=[], **kwargs):
+@mean_field_names
+def SySy(h, J1=0.0, J2=0.0, J3=0.0, Jr=None, constraints=[], **kwargs):
     """Self-consistent Hartree-Fock mean field for a
     H = sum J1/J2/J3 (+ Jr(r)) Sy_i Sy_j
     spin-spin interaction. Implemented by rotating the problem so that y
@@ -258,7 +264,7 @@ def SySy(h, J1=0.0, J2=0.0, J3=0.0, Jr=None, constrains=[], **kwargs):
     (Nambu, h.has_eh=True) Hamiltonians too: global_spin_rotation already
     handles the Nambu case correctly (see its docstring)."""
     if not h.has_spin: return NotImplemented
-    return _rotated_axis_exchange(h, "y", J1, J2, J3, Jr, constrains, **kwargs)
+    return _rotated_axis_exchange(h, "y", J1, J2, J3, Jr, constraints, **kwargs)
 
 
 def _rotate_dict(dd, vector, angle):
@@ -270,10 +276,13 @@ def _rotate_dict(dd, vector, angle):
     return {k: _gsr(m, vector=vector, angle=angle) for (k, m) in dd.items()}
 
 
-def Jinteraction(h0, Jx1=0.0, Jx2=0.0, Jx3=0.0, Jy1=0.0, Jy2=0.0, Jy3=0.0,
-        Jz1=0.0, Jz2=0.0, Jz3=0.0, Jxr=None, Jyr=None, Jzr=None,
-        mf=None, filling=0.5, mu=None, mix=0.3, nk=8, maxerror=1e-5, maxite=1000,
-        T=1e-7, verbose=0, constrains=[]):
+@chemical_potential_names
+@mean_field_names
+@exchange_names
+def Jinteraction(h0, J1x=0.0, J2x=0.0, J3x=0.0, J1y=0.0, J2y=0.0, J3y=0.0,
+        J1z=0.0, J2z=0.0, J3z=0.0, Jxr=None, Jyr=None, Jzr=None,
+        mf=None, filling=0.5, fermi=None, mix=0.3, nk=8, tol=1e-5, maxiter=1000,
+        T=1e-7, verbose=0, constraints=[]):
     """Self-consistent anisotropic exchange mean field,
     H = sum Jx Sx_i Sx_j + Jy Sy_i Sy_j + Jz Sz_i Sz_j,
     combining all three channels in a single SCF loop: at every iteration
@@ -311,14 +320,16 @@ def Jinteraction(h0, Jx1=0.0, Jx2=0.0, Jx3=0.0, Jy1=0.0, Jy2=0.0, Jy3=0.0,
     scf.total_energy subtracts the double counting of both the normal and
     the anomalous mean field (see _run_anisotropic_scf's total-energy
     tail), so it is the mean-field energy of a paired state too."""
+    maxerror = tol # the convergence threshold of the loop
+    mu = fermi # the fixed chemical potential, None finds it from filling
     if not h0.has_spin: return NotImplemented # only for spinful systems, same as SzSz/SxSx/SySy
     h1 = h0.get_multicell().get_dense()
     nd = h1.geometry.neighbor_distances() # shared by all three _build_v calls below
-    vz = _build_v(h1, Jz1, Jz2, Jz3, Jzr, nd=nd)
-    vx = _build_v(h1, Jx1, Jx2, Jx3, Jxr, nd=nd)
-    vy = _build_v(h1, Jy1, Jy2, Jy3, Jyr, nd=nd)
+    vz = _build_v(h1, J1z, J2z, J3z, Jzr, nd=nd)
+    vx = _build_v(h1, J1x, J2x, J3x, Jxr, nd=nd)
+    vy = _build_v(h1, J1y, J2y, J3y, Jyr, nd=nd)
     return _run_anisotropic_scf(h1, vx, vy, vz, mf, filling, mu, mix, nk,
-            maxerror, maxite, T, verbose, constrains)
+            maxerror, maxiter, T, verbose, constraints)
 
 
 def _build_density_v(h, V1=0.0, V2=0.0, V3=0.0, U=0.0, Vr=None, nd=None,
@@ -340,11 +351,12 @@ def _build_density_v(h, V1=0.0, V2=0.0, V3=0.0, U=0.0, Vr=None, nd=None,
     if nd is None: nd = h.geometry.neighbor_distances()
     v = specialhopping.shell_interaction(h.geometry, [V1/2., V2/2., V3/2.],
             nd)
+    U = obj2geometryarray(U, h.geometry)
     if Vr is not None: # every pair within rcut, whole distance shells,
         # halved as V1/V2/V3 are, see densitydensity.add_pair_interaction
-        from .densitydensity import add_pair_interaction
+        from .densitydensity import add_pair_interaction, take_self_pair
         add_pair_interaction(v, h.geometry, Vr, rcut=rcut)
-    U = obj2geometryarray(U, h.geometry)
+        U = U + take_self_pair(v) # Vr(r_i,r_i) is an onsite U
     from .sparsemeanfield import DENSITY # the same on every pair of spins
     for d in v:
         v[d] = np.kron(np.asarray(v[d], dtype=np.complex128), DENSITY)
@@ -363,8 +375,8 @@ def _build_density_v(h, V1=0.0, V2=0.0, V3=0.0, U=0.0, Vr=None, nd=None,
 # with "unset" (see the use_jax branch below)
 _T_UNSET = object()
 
-# the same for maxite: the numpy loop stops at 1000 iterations and the jax
-# engine at its own 2000, and maxite=None (no limit) must stay reachable
+# the same for maxiter: the numpy loop stops at 1000 iterations and the jax
+# engine at its own 2000, and maxiter=None (no limit) must stay reachable
 _MAXITE_UNSET = object()
 
 # the density-matrix backends of the numpy engine, integration=, and those
@@ -375,10 +387,12 @@ _INTEGRATIONS = ("ed", "kpm", "ultracell")
 _SPARSE_ENGINE = ("kpm", "ultracell")
 
 
+@chemical_potential_names
+@mean_field_names
 def VJinteraction(h0, V1=0.0, V2=0.0, V3=0.0, U=0.0, Vr=None,
         J1=0.0, J2=0.0, J3=0.0, Jr=None, J1x=0.0, J1y=0.0, J1z=0.0,
-        mf=None, filling=0.5, mu=None, mix=None, nk=8, maxerror=1e-5,
-        maxite=_MAXITE_UNSET, T=_T_UNSET, verbose=0, constrains=[],
+        mf=None, filling=0.5, fermi=None, mix=None, nk=8, tol=1e-5,
+        maxiter=_MAXITE_UNSET, T=_T_UNSET, verbose=0, constraints=[],
         integration="ed", scale=None, npol=None, ne=None, cores=None,
         kpm_prec=None, kpm_radius=None, use_jax=False, solver=None,
         gmres_tol=None, gmres_restart=None, kick_steps=None, rcut=None,
@@ -425,7 +439,7 @@ def VJinteraction(h0, V1=0.0, V2=0.0, V3=0.0, U=0.0, Vr=None,
     only the site-resolved differences are held to maxerror. The array
     needs one entry per site, each in [0,1]; anything else raises
     ValueError. Only supported for a
-    normal-state (has_eh=False) Hamiltonian with mu=None (the default),
+    normal-state (has_eh=False) Hamiltonian with fermi=None (the default),
     with integration="ed" or "kpm" (the KPM branch reads the occupation
     off the diagonal of its density matrix and takes the uniform part from
     the lagged Fermi level) -- combining an array filling with a BdG
@@ -504,7 +518,7 @@ def VJinteraction(h0, V1=0.0, V2=0.0, V3=0.0, U=0.0, Vr=None,
     kpmtk.densitymatrix_kpm's per-k Chebyshev-moment (Kernel Polynomial
     Method) engine -- the same one Vinteraction_kpm/densitydensity_kpm.py
     use -- never diagonalizing H(k), and finds the Fermi energy (when
-    mu=None) the same diagonalization-free way, from the trace of the
+    fermi=None) the same diagonalization-free way, from the trace of the
     previous iteration's recursion (kpmtk.densitymatrix_kpm.LaggedFermi).
 
     Performance: integration="kpm" shares Vinteraction_kpm's engine, one
@@ -605,7 +619,7 @@ def VJinteraction(h0, V1=0.0, V2=0.0, V3=0.0, U=0.0, Vr=None,
     relative performance/scaling tradeoffs -- both apply here unchanged,
     since vjinteraction_jax.py reuses those solver functions verbatim.
     Restricted to a normal-state (has_eh=False) Hamiltonian, dense exact
-    diagonalization only (no integration="kpm"), and no constrains (needs
+    diagonalization only (no integration="kpm"), and no constraints (needs
     concrete numpy arrays each iteration, incompatible with jax tracing) --
     combining use_jax=True with any of those raises NotImplementedError/
     TypeError rather than silently ignoring the request. gmres_tol/
@@ -622,14 +636,17 @@ def VJinteraction(h0, V1=0.0, V2=0.0, V3=0.0, U=0.0, Vr=None,
     callback_mf, if given, is a function taking the mean-field dictionary
     {(n1,n2,n3): matrix} computed from the density matrix of one iteration
     and returning the one the loop should use instead, applied after
-    `constrains`. It acts on that newly computed mean field only, not on
-    the mixed one that `constrains` are applied to again, so it can be any
+    `constraints`. It acts on that newly computed mean field only, not on
+    the mixed one that `constraints` are applied to again, so it can be any
     map and not only a projection (a rescaling of one channel, say). It is
     how a caller changes the decoupling in a way that no named constrain
     describes, e.g. spinon.SpinonHamiltonian's bond-only decoupling. The
     matrices are the engine's own, sparse on the sparse KPM path. Not
-    available with use_jax=True, for the same reason `constrains` is
+    available with use_jax=True, for the same reason `constraints` is
     not."""
+    maxerror = tol # the convergence threshold of the loop
+    mu = fermi # the fixed chemical potential, None finds it from filling
+    integration = keywords.canonical(integration,_INTEGRATIONS) # any case
     if not h0.has_spin: return NotImplemented # only for spinful systems, same as SzSz/SxSx/SySy/non-jax below -- checked first so the NotImplemented-sentinel contract holds regardless of use_jax
     if use_jax:
         from .densitydensity import require_hermitian
@@ -639,9 +656,9 @@ def VJinteraction(h0, V1=0.0, V2=0.0, V3=0.0, U=0.0, Vr=None,
                     "supports integration=\"ed\" (dense exact "
                     "diagonalization) -- got integration=%r; \"kpm\" has no "
                     "jax counterpart" % (integration,))
-        if constrains:
+        if constraints:
             raise NotImplementedError("VJinteraction's use_jax=True cannot "
-                    "apply constrains (they need concrete numpy arrays each "
+                    "apply constraints (they need concrete numpy arrays each "
                     "iteration, incompatible with jax tracing); use the "
                     "default (numpy) engine instead")
         if callback_mf is not None:
@@ -668,12 +685,12 @@ def VJinteraction(h0, V1=0.0, V2=0.0, V3=0.0, U=0.0, Vr=None,
         # needs finite smearing away from degeneracies); an explicitly
         # passed T (including literally 1e-7) is always forwarded as-is
         T_jax = None if T is _T_UNSET else T
-        maxite_jax = 2000 if maxite is None or maxite is _MAXITE_UNSET \
-                else maxite
+        maxite_jax = 2000 if maxiter is None or maxiter is _MAXITE_UNSET \
+                else maxiter
         return VJinteraction_jax(h0, V1=V1, V2=V2, V3=V3, U=U, Vr=Vr, rcut=rcut,
                 J1=J1, J2=J2, J3=J3, Jr=Jr, J1x=J1x, J1y=J1y, J1z=J1z,
-                mf=mf, filling=filling, mu=mu, nk=nk, maxerror=maxerror,
-                maxite=maxite_jax, T=T_jax, mix=mix, verbose=verbose,
+                mf=mf, filling=filling, fermi=mu, nk=nk, tol=maxerror,
+                maxiter=maxite_jax, T=T_jax, mix=mix, verbose=verbose,
                 solver="newton" if solver is None else solver,
                 gmres_tol=1e-6 if gmres_tol is None else gmres_tol,
                 gmres_restart=20 if gmres_restart is None else gmres_restart,
@@ -700,7 +717,7 @@ def VJinteraction(h0, V1=0.0, V2=0.0, V3=0.0, U=0.0, Vr=None,
                 kpm_prec=kpm_prec, kpm_radius=kpm_radius), integration)
     T = 1e-7 if T is _T_UNSET else T
     mix = 0.3 if mix is None else mix # the plain-mixing factor
-    maxite = 1000 if maxite is _MAXITE_UNSET else maxite
+    maxiter = 1000 if maxiter is _MAXITE_UNSET else maxiter
     h1 = h0.get_multicell()
     if integration == "ultracell": h1.turn_sparse() # the sparse engine,
     # which a supercell solved in its ultracell states always takes
@@ -732,7 +749,7 @@ def VJinteraction(h0, V1=0.0, V2=0.0, V3=0.0, U=0.0, Vr=None,
         vz = (MultiHopping(vz) + MultiHopping(vd)).get_dict()
         vd = None
     scf = _run_anisotropic_scf(h1, vx, vy, vz, mf, filling, mu, mix, nk,
-            maxerror, maxite, T, verbose, constrains, vd=vd,
+            maxerror, maxiter, T, verbose, constraints, vd=vd,
             vz_exchange=vz_exchange, vd_reference=vd_reference,
             integration=integration, scale=scale, npol=npol, ne=ne,
             cores=cores, kpm_prec=kpm_prec, kpm_radius=kpm_radius,
@@ -926,7 +943,7 @@ def _rot_dm(dd, R):
 
 
 def _run_anisotropic_scf(h1, vx, vy, vz, mf, filling, mu, mix, nk,
-        maxerror, maxite, T, verbose, constrains, vd=None, vz_exchange=None,
+        maxerror, maxiter, T, verbose, constraints, vd=None, vz_exchange=None,
         vd_reference=None, integration="ed", scale=None, npol=None, ne=None, cores=None,
         kpm_prec=None, kpm_radius=None, callback_mf=None):
     """Shared SCF core for Jinteraction/VJinteraction: decouples the
@@ -1024,6 +1041,7 @@ def _run_anisotropic_scf(h1, vx, vy, vz, mf, filling, mu, mix, nk,
     has_eh = h1.has_eh
     if has_eh:
         from .. import superconductivity
+    integration = keywords.canonical(integration,_INTEGRATIONS) # any case
     if integration not in _INTEGRATIONS:
         raise ValueError("unknown integration %r for the spin-spin mean "
                 "field; it must be one of %s" % (integration,
@@ -1077,7 +1095,7 @@ def _run_anisotropic_scf(h1, vx, vy, vz, mf, filling, mu, mix, nk,
                 "extraction of <n_i> that has not been implemented (the "
                 "normal-state sparse-dm machinery this array-filling path "
                 "otherwise reuses, use_sparse_dm, is itself only available "
-                "when has_eh=False); use a scalar filling (or mu=) for a "
+                "when has_eh=False); use a scalar filling (or fermi=) for a "
                 "BdG Hamiltonian")
     if array_filling:
         filling_arr = np.asarray(filling, dtype=np.float64)
@@ -1095,17 +1113,17 @@ def _run_anisotropic_scf(h1, vx, vy, vz, mf, filling, mu, mix, nk,
     if array_filling and use_ultracell:
         raise NotImplementedError("a per-site (array) filling is not "
                 "implemented for integration=\"ultracell\"; use a scalar "
-                "filling or mu=")
+                "filling or fermi=")
     if array_filling and mu is not None:
         raise NotImplementedError("A per-site (array) filling cannot be "
-                "combined with an explicit mu= -- the array-filling branch "
+                "combined with an explicit fermi= -- the array-filling branch "
                 "of f() below only runs when mu is None (it solves its own "
                 "per-site chemical potential in place of a caller-supplied "
                 "one, see full_dm_accumulate_sparse_local_fermi's "
                 "docstring); with mu explicitly given, f() would instead "
                 "take the plain (non-array-aware) branch, which never sets "
                 "scf.local_occupation, crashing the outer loop's occ_err "
-                "check on the very first iteration. Leave mu=None (the "
+                "check on the very first iteration. Leave fermi=None (the "
                 "default) for a per-site filling target")
     h1.nk = nk
     h1.temperature = T # the smearing observables read it at
@@ -1139,7 +1157,7 @@ def _run_anisotropic_scf(h1, vx, vy, vz, mf, filling, mu, mix, nk,
         # which previously recomputed R.conj().T -- once for the forward
         # rotation, again explicitly at each of that channel's two call
         # sites in compute_mf/the total-energy tail -- on every one of the
-        # maxite SCF iterations for a rotation that never changes)
+        # maxiter SCF iterations for a rotation that never changes)
         if vx_active:
             Rx = build_rotation_matrix(1, **_AXIS_ROTATION["x"]); Rxd = Rx.conj().T
         if vy_active:
@@ -1277,10 +1295,10 @@ def _run_anisotropic_scf(h1, vx, vy, vz, mf, filling, mu, mix, nk,
     # before _run_anisotropic_scf), unchanged in behavior since none of
     # them closed over anything from this function's scope.
     # the caller's own callback_mf (see VJinteraction) acts on the mean
-    # field computed from the density matrix only, after the constrains,
+    # field computed from the density matrix only, after the constraints,
     # and not on the mixed one, so it need not be a projection
     callback_new = callback_mf
-    callback_mf = _callback_mf_constrains(h1, constrains)
+    callback_mf = _callback_mf_constrains(h1, constraints)
 
     # a Bogoliubov-de Gennes h1 at a filling, with exact diagonalization:
     # the Fermi level is found on the charge of the paired state, as an
@@ -1307,7 +1325,9 @@ def _run_anisotropic_scf(h1, vx, vy, vz, mf, filling, mu, mix, nk,
             # T, because the density matrix is built with the Fermi-Dirac
             # weight at this same T -- see the identical comment in
             # densitydensity.densitydensity's own callback_h
-            fermi = hh.get_fermi4filling(filling, nk=hh.nk, T=T)
+            # a fractional charge, as densitydensity's callback_h holds it
+            fermi = hh.get_fermi4filling(filling, nk=hh.nk, T=T,
+                    fractional=True)
             hh.fermi = fermi
             hh.shift_fermi(-fermi)
         else:
@@ -1578,8 +1598,8 @@ def _run_anisotropic_scf(h1, vx, vy, vz, mf, filling, mu, mix, nk,
 
     if mf is None:
         # seed over v_dirs (the vz/vx/vy key union), not just vz's own keys:
-        # a channel with only its own neighbor shells (e.g. Jx1 nonzero,
-        # Jz1=Jz2=Jz3=0) can have bond-direction keys absent from vz, and
+        # a channel with only its own neighbor shells (e.g. J1x nonzero,
+        # J1z=J2z=J3z=0) can have bond-direction keys absent from vz, and
         # diff_mf below only iterates the keys already present in this
         # initial guess, so seeding too few of them would make those
         # channels invisible to the very first convergence check.
@@ -1672,7 +1692,7 @@ def _run_anisotropic_scf(h1, vx, vy, vz, mf, filling, mu, mix, nk,
                 # lam_state[0] both already advanced (via the f() calls
                 # above), so this is exactly equivalent to just continuing
                 # the outer fixed-point loop for another iteration from
-                # here, bounded by the same maxite check below as always.
+                # here, bounded by the same maxiter check below as always.
             elif bdg_fermi is not None:
                 # the last call moved the offset one more step, so its
                 # charge is checked again, as for the array filling above
@@ -1682,9 +1702,9 @@ def _run_anisotropic_scf(h1, vx, vy, vz, mf, filling, mu, mix, nk,
             else:
                 scf.converged = True
                 break
-        if maxite is not None and ite >= maxite:
+        if maxiter is not None and ite >= maxiter:
             scf.converged = False
-            print("No convergence has been reached in", maxite, "iterations, stopping")
+            print("No convergence has been reached in", maxiter, "iterations, stopping")
             break
         ite += 1
     scf.iterations, scf.residual = ite, diff # as reached, for the error

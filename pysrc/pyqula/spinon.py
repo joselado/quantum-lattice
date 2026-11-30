@@ -70,6 +70,7 @@ import numpy as np
 
 from . import algebra
 from .hamiltonians import Hamiltonian, _mean_field_scf_result
+from .hamiltonians import magnon_band_method
 from .meanfield import VJinteraction
 
 # factor of the exchange inside the Hartree-Fock loop for each decoupling:
@@ -254,11 +255,11 @@ class SpinonHamiltonian(Hamiltonian):
     densitymatrix.full_dm_accumulate_sparse_local_fermi's docstring), never
     a value the caller supplies. Any interaction/SCF kwarg
     get_mean_field_hamiltonian otherwise accepts (V1/V2/V3/U for an
-    additional density-density term, mf=, nk=, mix=, maxerror=, maxite=,
-    constrains=, ...) is forwarded unchanged; `scf.converged` (behind
+    additional density-density term, mf=, nk=, mix=, tol=, maxiter=,
+    constraints=, ...) is forwarded unchanged; `scf.converged` (behind
     get_mean_field_hamiltonian's usual MeanFieldConvergenceError on
     non-convergence, see hamiltonians._mean_field_scf_result) already
-    implies the local constraint itself converged to within `maxerror`, since
+    implies the local constraint itself converged to within `tol`, since
     _run_anisotropic_scf folds the per-site occupation residual into the
     same convergence check as the mean field's own -- no separate
     tolerance to track.
@@ -582,6 +583,7 @@ class SpinonHamiltonian(Hamiltonian):
         return super().get_transverse_spinchi(**kwargs)
 
     def get_magnon_bands(self, method="rpa", **kwargs):
+        method = magnon_band_method(method) # any case
         if method in ("pair", "tdhf"):
             self._refuse_pair_ladder("get_magnon_bands(method=%r)" % method)
         return super().get_magnon_bands(method=method, **kwargs)
@@ -597,3 +599,7 @@ class SpinonHamiltonian(Hamiltonian):
     def get_magnon_chern(self, **kwargs):
         self._refuse_pair_ladder("get_magnon_chern")
         return super().get_magnon_chern(**kwargs)
+
+    def get_magnon_thermal_hall(self, **kwargs):
+        self._refuse_pair_ladder("get_magnon_thermal_hall")
+        return super().get_magnon_thermal_hall(**kwargs)

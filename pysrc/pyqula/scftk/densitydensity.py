@@ -2,6 +2,9 @@
 # attractive local interaction in a spinless Hamiltonian
 
 from .. import filewrite
+from .oldnames import chemical_potential_names
+from .oldnames import mean_field_names
+from .. import keywords
 from .. import inout
 import numpy as np
 import time
@@ -270,10 +273,11 @@ def add_pair_interaction(v,g,Vr,rcut=None,name="Vr"):
     exchange tail Jr goes through here as well, with the same meaning.
 
     The pair of a site with itself is one of the pairs, so Vr(0) lands on
-    the same-site block as Vr(0)/2 on every spin entry, i.e. the H_int of
-    bsetk.interaction.bare_interaction gets Vr(0) n_i n_i / 2, which on one
-    orbital is a Hubbard U = Vr(0) plus a one-body term that Hartree-Fock
-    drops (n_a n_a decouples to nothing). Jr(0) is the same diagonal with
+    the diagonal as Vr(0)/2, i.e. Vr(0) n_i n_i / 2, which on one orbital
+    is a Hubbard U = Vr(0) plus a one-body term that Hartree-Fock drops
+    (n_a n_a decouples to nothing). The callers that take Vr move it to U
+    with take_self_pair, so that h.V holds it on the up-down entries only,
+    as a U, and a spinless one drops it. Jr(0) is the same diagonal with
     the Sz_i Sz_j sign pattern, an onsite (Jr(0)/2) S_i.S_i; see
     spinspin._build_v for what that is at the mean-field level. A
     function meant as a bond coupling only has to return zero at zero
@@ -290,6 +294,29 @@ def add_pair_interaction(v,g,Vr,rcut=None,name="Vr"):
     return v
 
 
+def take_self_pair(v):
+    """Take the pair of a site with itself, Vr(r_i,r_i)/2 on the diagonal of
+    v[(0,0,0)] after add_pair_interaction, off the spinless interaction v,
+    in place, and return Vr(r_i,r_i) per site.
+
+    Vr(r_i,r_i) is an onsite Hubbard U = Vr(r_i,r_i) (see
+    add_pair_interaction), so a spinful caller adds it to U, on the up-down
+    entries of the site, and a spinless one drops it, since n_i n_i = n_i is
+    a one-body term on which Hartree and Fock cancel. The mean field is the
+    same either way; what changes is the stored h.V, whose same-spin entries
+    of a site the screening of the Bethe-Salpeter kernel would otherwise
+    see. bsetk.interaction.density_interaction and chitk.densitychi do the
+    same, so that Vr(0) = U in every route."""
+    m = v[(0,0,0)]
+    if hasattr(m,"tolil"): # sparse
+        d = np.real(np.array(m.diagonal())).ravel().copy()
+        m = m.tolil() ; m.setdiag(0.) ; v[(0,0,0)] = m.tocsr()
+    else:
+        m = np.array(m) ; d = np.real(np.diag(m)).copy()
+        np.fill_diagonal(m,0.) ; v[(0,0,0)] = m
+    return 2.*d # the stored value is halved, as V1
+
+
 def require_hermitian(h,what):
     """Refuse a non-Hermitian Hamiltonian in a mean-field backend that has
     no biorthogonal counterpart: only exact diagonalization builds the
@@ -304,15 +331,19 @@ def require_hermitian(h,what):
 def _get_dm_ed(h,v,nk=None,tolerance=None,shell=None,**kwargs):
     """integration="ed": exact diagonalization on the uniform k-mesh"""
     if nk is None: nk = 1
-    ds = [(0,0,0)] # directions
-    for key in v: ds.append(key) # store the vector
+    # every direction once: v holds (0,0,0) too, and listing it twice built
+    # the onsite density matrix twice
+    ds = [(0,0,0)] + [d for d in v if tuple(d)!=(0,0,0)]
     # normal state, and v is the interaction dictionary (not just a
     # list of directions, which carries no pattern to build a mask
     # from -- scftk.spinspin's post-convergence recompute passes one,
     # and wants the full matrices anyway): compute only the entries
     # the mean field reads, with the same kernel VJinteraction uses,
     # instead of a full (n,n) matmul per direction and kpoint
-    if not h.has_eh and isinstance(v,dict):
+    from ..embedding import Embedding
+    # an Embedding has no Bloch matrices to accumulate: it gives its own
+    # density matrix, the contour integral of its Green's function
+    if not h.has_eh and isinstance(v,dict) and not isinstance(h,Embedding):
         from ..densitymatrix import full_dm_accumulate_sparse, delta_dm
         T = kwargs.pop("T",delta_dm) # the energy smearing
         if T==0.: T = 1e-15 # as densitymatrix.full_dm does
@@ -359,11 +390,14 @@ def get_integration_names():
 
 
 def check_integration(integration):
-    """Refuse an integration= that no backend implements"""
+    """Refuse an integration= that no backend implements, and return its
+    canonical spelling"""
+    integration = keywords.canonical(integration,dm_integrations) # any case
     if integration not in dm_integrations:
         raise ValueError("unknown integration %r for the mean-field density "
                 "matrix; it must be one of %s"%(integration,
                     get_integration_names()))
+    return integration
 
 
 def get_dm(h,v,nk=None,integration="ed",tolerance=1e-6,**kwargs):
@@ -393,7 +427,7 @@ def get_dm(h,v,nk=None,integration="ed",tolerance=1e-6,**kwargs):
     the charge misses the requested one, so that a gapless
     state holds it; "qtci" does not use it. Without it the density matrix
     is the one of before."""
-    check_integration(integration)
+    integration = check_integration(integration)
     return dm_integrations[integration](h,v,nk=nk,tolerance=tolerance,
             **kwargs)
 
@@ -545,11 +579,37 @@ from .mfconstrains import obj2mf
 
 mf_file = "MF.pkl" 
 
+stop_file = "STOP" # a file of this name in the working directory stops the loop
+
+
+class _ManualStop(Exception):
+    """A STOP file ended a solver of generic_densitydensity inside its own
+    iterations; scf is the iterate it was evaluating and residual its
+    error"""
+    def __init__(self,scf,residual):
+        super().__init__("the mean-field loop was stopped by a STOP file")
+        self.scf, self.residual = scf, residual
+
+
+def manual_stop(scf,ite,residual):
+    """The SCF object of a loop stopped by a STOP file in the working
+    directory: its current iterate, marked as not converged, as a loop
+    that reaches maxiter is, so that the public entry points raise
+    MeanFieldConvergenceError on it. Before, a STOP file put the incoming
+    guess back as the output of the iteration, so the loop saw no change
+    and reported convergence on an unconverged iterate"""
+    scf.converged = False # a manual stop is not convergence
+    scf.iterations, scf.residual = ite, residual # for the error
+    print("The loop was stopped by a STOP file, without convergence")
+    return scf
+
+
+@mean_field_names
 def generic_densitydensity(h0,mf=None,mix=None,v=None,nk=8,solver="plain",
-        maxerror=1e-5,callback_mf=None,callback_dm=None,
+        tol=1e-5,callback_mf=None,callback_dm=None,
         load_mf=True,compute_cross=True,compute_dd=True,verbose=1,
         compute_anomalous=True,compute_normal=True,info=False,
-        maxite=1000,
+        maxiter=1000,
         T=1e-7, # temperature
         integration="ed", # one of get_integration_names()
         tolerance=1e-6, # qtci-only: crossinterpolate2 convergence tolerance
@@ -578,6 +638,8 @@ def generic_densitydensity(h0,mf=None,mix=None,v=None,nk=8,solver="plain",
     as the last entry of their vector, so their fixed point has the step
     at rest, and call fermi_level.step(x,dm,adaptive=False), a step that
     depends on x and dm alone, since they fit a model of that map."""
+    integration = keywords.canonical(integration,dm_integrations) # any case
+    maxerror = tol # the convergence threshold of the loop
     write = filewrite.resolve(write,True) # the call, else the global switch
     reject_leftover_kwargs(kwargs)
     if verbose>1: info=True
@@ -601,18 +663,11 @@ def generic_densitydensity(h0,mf=None,mix=None,v=None,nk=8,solver="plain",
     else: pass # assume that it is a valid mf
     mf = obj2mf(mf) # convert to MF
     ii = 0
-    fs.rmfile("STOP") # remove stop file
+    fs.rmfile(stop_file) # remove stop file
     hop0 = hamiltonian2dict(h1) # create dictionary
     def f(mf,x=0.,h=h1):
       """Function to minimize; x is the unknown of fermi_level"""
 #      print("Iteration #",ii) # Iteration
-      # Shallow copy, not deepcopy: `mf0` exists only to restore the incoming
-      # guess in the STOP-file branch at the end of this function, and `mf` is
-      # never mutated here -- update_hamiltonian goes through
-      # multihopping.add_hopping_dict, which builds fresh dicts and .copy()s
-      # every matrix, and get_mf does not take `mf` at all. Deep-copying every
-      # mean-field matrix once per SCF iteration was 11.7% of a profiled run.
-      mf0 = dict(mf) if isinstance(mf,dict) else mf # preserve the guess
       # Shallow copy, not h1.copy() (== deepcopy): set_hoppings on the very
       # next line goes through multicell.set_dictionary, which REBINDS
       # h.intra and h.hopping to freshly .copy()d matrices -- so nothing
@@ -656,7 +711,6 @@ def generic_densitydensity(h0,mf=None,mix=None,v=None,nk=8,solver="plain",
 #      h.check() # check the Hamiltonian
       scf.hamiltonian0 = h0 # store
       scf.mf = mf # store mean field
-      if os.path.exists("STOP"): scf.mf = mf0 # use the guess
       scf.dm = dm # store density matrix
       scf.v = v # store interaction
       scf.tol = maxerror # maximum error
@@ -705,11 +759,13 @@ def generic_densitydensity(h0,mf=None,mix=None,v=None,nk=8,solver="plain",
                 if write: inout.save(scf.mf,mf_file) # save the mean field
                 return scf
             x = scf.x_next
-        if maxite is not None: # maximum number of iterations reached
-            if ite>=maxite:
+        if os.path.exists(stop_file): # stopped by hand, see manual_stop
+            return manual_stop(scf,ite,diff)
+        if maxiter is not None: # maximum number of iterations reached
+            if ite>=maxiter:
                 scf.converged = False # no convergence
                 scf.iterations, scf.residual = ite, diff # for the error
-                print("No convergence has been reached in",maxite,"iterations, stopping")
+                print("No convergence has been reached in",maxiter,"iterations, stopping")
                 return scf # return
         ite += 1 # increase number of iterations
     else: # use different solvers
@@ -734,6 +790,8 @@ def generic_densitydensity(h0,mf=None,mix=None,v=None,nk=8,solver="plain",
             if verbose>0:
                 print("ERROR",np.max(np.abs(diff)))
                 print()
+            if os.path.exists(stop_file): # stopped by hand, see manual_stop
+                raise _ManualStop(scf1,np.max(np.abs(diff)))
             return x - xn # return vector
         x0 = fnew(scf) # initial guess
         if mix is not None and solver not in ("broyden_mixing","linear"):
@@ -759,52 +817,66 @@ def generic_densitydensity(h0,mf=None,mix=None,v=None,nk=8,solver="plain",
         # scipy default (6e-6) and broyden1 and linear 100*maxerror, while
         # the loop was marked converged, so a BdG state stopped short of
         # its charge was told it had no gap
-        if solver=="krylov":
-            from scipy.optimize import newton_krylov
-            x = newton_krylov(fsol,x0,rdiff=1e-3,f_tol=maxerror) # use the solver
-        elif solver=="anderson":
-            from scipy.optimize import anderson
-            x = anderson(fsol,x0,f_tol=maxerror) # use the solver
-        elif solver=="broyden1":
-            from scipy.optimize import broyden1
-            x = broyden1(fsol,x0,f_tol=maxerror) # use the solver
-        elif solver=="linear":
-            # scipy's linearmixing steps x -> x - alpha*F(x) with the
-            # Jacobian taken as -1/alpha, the convention of F(x)=g(x)-x.
-            # fsol is x-g(x), whose Jacobian is close to +1, so with
-            # scipy's default (positive) alpha every step went away from
-            # the fixed point and the error grew until it overflowed.
-            # alpha=-mix makes the step x + mix*(g(x)-x), the plain loop
-            from scipy.optimize import linearmixing
-            if mix is None: mix = 0.3 # as the plain loop
-            x = linearmixing(fsol,x0,alpha=-mix,f_tol=maxerror)
-        elif solver=="broyden_mixing":
-            # regularized, limited-memory multisecant Broyden mixing
-            # (arXiv:0801.3098) -- see scftk/broydenmixing.py's
-            # module docstring for the algorithm. fsol(x)=x-F(x), so
-            # F(x)=x-fsol(x) recovers the step_vec(x)->x_new convention
-            # broyden_mixing_solve expects.
-            from .broydenmixing import broyden_mixing_solve
-            step_vec = lambda x: x - fsol(x)
-            bm_kwargs = dict(tol=maxerror, verbose=verbose)
-            if maxite is not None: bm_kwargs["maxite"] = maxite
-            # mix is the linear-mixing factor, which for this solver is
-            # the one of its warm-up phase
-            if mix is not None: bm_kwargs["lam"] = mix
-            x, ite, converged = broyden_mixing_solve(step_vec, x0, **bm_kwargs)
-            if not converged:
-                print("No convergence has been reached in",ite,
-                        "iterations, stopping")
-        else: # unrecognised solver
-            raise ValueError("unknown solver; the accepted ones are 'plain', "
-                    "'krylov', 'anderson', 'broyden1', 'linear' and "
-                    "'broyden_mixing'")
+        # the scipy solvers stop at maxiter iterations of their own, and
+        # raise NoConvergence there; the last iterate is kept, and the
+        # residual check below then says the loop did not converge, as it
+        # does for the plain loop and broyden_mixing. Without maxiter they
+        # ran up to scipy's 100*(x.size+1) iterations whatever was asked
+        sp_kwargs = dict(f_tol=maxerror)
+        if maxiter is not None: sp_kwargs["maxiter"] = maxiter
+        from scipy.optimize import NoConvergence
+        def run_scipy(solve,*args,**kwargs):
+            try: return solve(*args,**kwargs,**sp_kwargs)
+            except NoConvergence as e: return e.args[0]
+        try: # a STOP file ends the solver at the iterate it evaluates
+            if solver=="krylov":
+                from scipy.optimize import newton_krylov
+                x = run_scipy(newton_krylov,fsol,x0,rdiff=1e-3) # use the solver
+            elif solver=="anderson":
+                from scipy.optimize import anderson
+                x = run_scipy(anderson,fsol,x0) # use the solver
+            elif solver=="broyden1":
+                from scipy.optimize import broyden1
+                x = run_scipy(broyden1,fsol,x0) # use the solver
+            elif solver=="linear":
+                # scipy's linearmixing steps x -> x - alpha*F(x) with the
+                # Jacobian taken as -1/alpha, the convention of F(x)=g(x)-x.
+                # fsol is x-g(x), whose Jacobian is close to +1, so with
+                # scipy's default (positive) alpha every step went away from
+                # the fixed point and the error grew until it overflowed.
+                # alpha=-mix makes the step x + mix*(g(x)-x), the plain loop
+                from scipy.optimize import linearmixing
+                if mix is None: mix = 0.3 # as the plain loop
+                x = run_scipy(linearmixing,fsol,x0,alpha=-mix)
+            elif solver=="broyden_mixing":
+                # regularized, limited-memory multisecant Broyden mixing
+                # (arXiv:0801.3098) -- see scftk/broydenmixing.py's
+                # module docstring for the algorithm. fsol(x)=x-F(x), so
+                # F(x)=x-fsol(x) recovers the step_vec(x)->x_new convention
+                # broyden_mixing_solve expects.
+                from .broydenmixing import broyden_mixing_solve
+                step_vec = lambda x: x - fsol(x)
+                bm_kwargs = dict(tol=maxerror, verbose=verbose)
+                if maxiter is not None: bm_kwargs["maxiter"] = maxiter
+                # mix is the linear-mixing factor, which for this solver is
+                # the one of its warm-up phase
+                if mix is not None: bm_kwargs["lam"] = mix
+                x, ite, converged = broyden_mixing_solve(step_vec, x0, **bm_kwargs)
+                if not converged:
+                    print("No convergence has been reached in",ite,
+                            "iterations, stopping")
+            else: # unrecognised solver
+                raise ValueError("unknown solver; the accepted ones are 'plain', "
+                        "'krylov', 'anderson', 'broyden1', 'linear' and "
+                        "'broyden_mixing'")
+        except _ManualStop as stop:
+            return manual_stop(stop.scf,None,stop.residual)
         scf = fscf(x) # compute the SCF with the solution
         if solver=="broyden_mixing":
             scf.converged = converged # store convergence flag
             scf.iterations = ite
             scf.residual = np.max(np.abs(x - fnew(scf))) # reached error
-        else: # the scipy solvers raise NoConvergence when they fail
+        else: # the scipy solvers, stopped by maxiter or converged
             scf.residual = np.max(np.abs(x - fnew(scf))) # reached error
             # the residual of the last evaluation, at the tolerance the
             # solver was given (fsol of x is evaluated once more above)
@@ -845,8 +917,11 @@ def get_array2mf(scf):
     return fa2mf # return function
 
 
-def densitydensity(h,filling=0.5,mu=None,verbose=0,use_jax=False,**kwargs):
+@chemical_potential_names
+@mean_field_names
+def densitydensity(h,filling=0.5,fermi=None,verbose=0,use_jax=False,**kwargs):
     """Function for density-density interactions"""
+    mu = fermi # the fixed chemical potential, None finds it from filling
     from ..checkclass import is_iterable
     if is_iterable(filling): # see VJinteraction's docstring
         raise NotImplementedError("A per-site (array) filling is only "
@@ -858,12 +933,13 @@ def densitydensity(h,filling=0.5,mu=None,verbose=0,use_jax=False,**kwargs):
     if use_jax:
         require_hermitian(h,"use_jax=True")
         from .densitydensity_jax import densitydensity_jax
-        return densitydensity_jax(h,filling=filling,mu=mu,verbose=verbose,
+        return densitydensity_jax(h,filling=filling,fermi=mu,verbose=verbose,
                 **kwargs)
     # read, not consumed: generic_densitydensity below still gets its own T
     T = kwargs.get("T",1e-7) # temperature, same default as that function
     integration = kwargs.get("integration","ed") # density-matrix backend
-    check_integration(integration)
+    integration = check_integration(integration)
+    kwargs["integration"] = integration # canonical, for the loop below
     if integration=="qtci": require_hermitian(h,"integration=\"qtci\"")
     if integration=="triangle":
         from ..dmtk import simplexdm
@@ -893,7 +969,9 @@ def densitydensity(h,filling=0.5,mu=None,verbose=0,use_jax=False,**kwargs):
             from ..dmtk import simplexdm
             return simplexdm.get_fermi4filling(h,filling,nk=h.nk,T=T,
                     keep_mesh=True)
-        else: return h.get_fermi4filling(filling,nk=h.nk,T=T)
+        # a filling between two whole numbers of states is held as a
+        # fractional charge (spectrum.get_fermi_energy_T); a Nambu h rounds
+        else: return h.get_fermi4filling(filling,nk=h.nk,T=T,fractional=True)
     # a Bogoliubov-de Gennes h at a filling: the Fermi level is found on
     # the charge of the paired state, as an offset from the one of the
     # normal state that the loop converges together with the mean field
@@ -916,7 +994,7 @@ def densitydensity(h,filling=0.5,mu=None,verbose=0,use_jax=False,**kwargs):
             fermi_level=fermi_level,**kwargs)
     if fermi_level is not None: # the charge of the paired state, N-N0
         scf.charge_error = fermi_level.error
-        fermi_level.warn(kwargs.get("maxerror",1e-5),scf.converged)
+        fermi_level.warn(kwargs.get("tol",1e-5),scf.converged)
     # Now compute the total energy
     h = scf.hamiltonian
     # scf.dm is user-visible, while the loop above only ever computed the
@@ -957,6 +1035,10 @@ def densitydensity(h,filling=0.5,mu=None,verbose=0,use_jax=False,**kwargs):
         from ..qtcitk.densitymatrix_qtci import band_energy_qtci
         etot = band_energy_qtci(h,nk=h.nk,
                 tolerance=kwargs.get("tolerance",1e-6))
+        # scf.dm above and this energy reused the eigenpairs of the last
+        # Fermi search, which are not needed past this point
+        from ..qtcitk.densitymatrix_qtci import forget_search
+        forget_search()
     elif integration=="triangle":
         # the band energy of the linear bands on the same simplices, with
         # the step at the Fermi level, as "ed" and "qtci" sum it
@@ -1011,7 +1093,8 @@ def densitydensity(h,filling=0.5,mu=None,verbose=0,use_jax=False,**kwargs):
 
 
 
-def hubbard(h,U=1.0,constrains=[],**kwargs):
+@mean_field_names
+def hubbard(h,U=1.0,constraints=[],**kwargs):
     """Wrapper to perform a Hubbard model calculation"""
     h = h.copy() # copy Hamiltonian
     h.turn_multicell() # multicell Hamiltonian
@@ -1028,11 +1111,11 @@ def hubbard(h,U=1.0,constrains=[],**kwargs):
     v = dict() # dictionary
     v[(0,0,0)] = zero 
     callback_mf = None
-    if constrains:
+    if constraints:
         from . import mfconstrains
         def callback_mf(mf):
-            """Put the constrains in the mean field if necessary"""
-            mf = mfconstrains.enforce_constrains(mf,h,constrains)
+            """Put the constraints in the mean field if necessary"""
+            mf = mfconstrains.enforce_constrains(mf,h,constraints)
             return mf
     if h.has_spin:
       return densitydensity(h,v=v,callback_mf=callback_mf,**kwargs)
@@ -1101,8 +1184,9 @@ def reject_spinless_U(h,U):
           +"defined for spinless fermions.")
 
 
+@mean_field_names
 def Vinteraction(h,V1=0.0,V2=0.0,V3=0.0,U=0.0,
-        constrains=[],Vr=None,rcut=None,**kwargs):
+        constraints=[],Vr=None,rcut=None,**kwargs):
     """Perform a mean-field calculation with density-density interactions
     - U, local Hubbard interaction
     - V1, first neighbor interaction
@@ -1138,7 +1222,7 @@ def Vinteraction(h,V1=0.0,V2=0.0,V3=0.0,U=0.0,
     solver=/compute_cross=/etc. below) at all -- call Vinteraction
     directly if you need them.
 
-    WARNING: if the SCF loop does not converge (e.g. maxite reached before
+    WARNING: if the SCF loop does not converge (e.g. maxiter reached before
     maxerror is met), the SCF object returned here has .converged=False,
     and its .hamiltonian and .total_energy are whatever was reached at that
     point, NOT a meaningful self-consistent answer. The Hamiltonian-level
@@ -1157,7 +1241,7 @@ def Vinteraction(h,V1=0.0,V2=0.0,V3=0.0,U=0.0,
     kwargs = reject_legacy_kwargs(kwargs)
     if kwargs.get("integration")=="ultracell": # a spinless ultracell
         return _ultracell_sparse_loop(h,V1=V1,V2=V2,V3=V3,U=U,
-                constrains=constrains,Vr=Vr,rcut=rcut,**kwargs)
+                constraints=constraints,Vr=Vr,rcut=rcut,**kwargs)
     h = h.get_multicell() # multicell Hamiltonian
     h = h.get_dense()
     # define the function
@@ -1165,10 +1249,13 @@ def Vinteraction(h,V1=0.0,V2=0.0,V3=0.0,U=0.0,
     from .. import specialhopping
     # every cell that holds a pair of the three shells, however far
     v = specialhopping.shell_interaction(h.geometry,[V1/2.,V2/2.,V3/2.],nd)
+    vself = 0. # Vr(r_i,r_i), an onsite U
     if Vr is not None: # every pair within rcut, whole distance shells
       add_pair_interaction(v,h.geometry,Vr,rcut=rcut) # halved, as V1
+      vself = take_self_pair(v)
     U = obj2geometryarray(U,h.geometry) # convert to array
     reject_spinless_U(h,U)
+    if h.has_spin: U = U + vself # spinless: a one-body term, dropped
     if h.has_spin: #raise # not implemented
         for d in v: # the same coupling between every spin of the two sites
             n = v[d].shape[0]
@@ -1177,13 +1264,13 @@ def Vinteraction(h,V1=0.0,V2=0.0,V3=0.0,U=0.0,
         for i in range(n):
             v[(0,0,0)][2*i,2*i+1] += U[i]/2. # add
             v[(0,0,0)][2*i+1,2*i] += U[i]/2. # add
-    # Now put the constrains if necessary
+    # Now put the constraints if necessary
     callback_mf = None
-    if constrains:
+    if constraints:
         from . import mfconstrains
         def callback_mf(mf):
-            """Put the constrains in the mean field if necessary"""
-            mf = mfconstrains.enforce_constrains(mf,h,constrains)
+            """Put the constraints in the mean field if necessary"""
+            mf = mfconstrains.enforce_constrains(mf,h,constraints)
             return mf
     return densitydensity(h,v=v,callback_mf=callback_mf,**kwargs)
 

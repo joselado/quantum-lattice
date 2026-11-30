@@ -117,6 +117,7 @@ current.hk_derivative, the repo's shared (reduced-coordinate) k-derivative,
 so that the two routes are known to agree.
 """
 import math
+from .. import keywords
 import warnings
 
 # memory budget per k-block of the multiband Taylor recursion (see _chunks)
@@ -126,6 +127,7 @@ import numpy as np
 
 from .. import algebra
 from .. import klist
+from ..temperaturetk.defaults import fermi_surface_temperature
 from .kubo import _fermi
 from .kubo import _cell_factors
 from ..check import require_spin
@@ -485,26 +487,34 @@ def _sigma(chans,norm,axes,b,channel,T,mu,tau,omega):
     return _combine(out,channel)
 
 
-def fermi_volume(h,nk=100,T=0.01,mu=0.,channel="charge"):
+@keywords.renamed_keywords(mu='fermi')
+def fermi_volume(h,nk=100,T=None,fermi=0.,channel="charge"):
     """Fermi volume V^F = Int d^Dk/(2 pi)^D f^(0), in the same normalization
     as the conductivities. channel="charge" sums the two spin channels,
-    "spin" takes half their difference, "up"/"dn" pick one."""
+    "spin" takes half their difference, "up"/"dn" pick one. T=None is the
+    default of the conductivities it normalizes,
+    temperaturetk.defaults.FERMI_SURFACE_T (0.05)."""
+    T = fermi_surface_temperature(T)
     chans,norm = _channels(h,nk)
-    out = {s:np.sum(_fermi(c.es-mu,T))*norm for (s,c) in chans}
+    out = {s:np.sum(_fermi(c.es-fermi,T))*norm for (s,c) in chans}
     return _combine(out,channel)
 
 
+@keywords.renamed_keywords(mu='fermi')
 def nonlinear_drude_conductivity(h,field="x",current="x",channel="spin",
-        nk=100,T=0.01,mu=0.,tau=1.,omega=0.,degeneracy_tol=1e-8):
+        nk=100,T=None,fermi=0.,tau=1.,omega=0.,degeneracy_tol=1e-8):
     """l-th order nonlinear Drude conductivity, see
-    conductivity.nonlinear_drude_conductivity for the documentation."""
+    conductivity.nonlinear_drude_conductivity for the documentation. T=None
+    is temperaturetk.defaults.FERMI_SURFACE_T (0.05)."""
+    T = fermi_surface_temperature(T)
     chans,norm = _channels(h,nk,degeneracy_tol=degeneracy_tol)
     if channel=="spin": _spin_splitting_guard(chans)
     axes = [_axis(c) for c in field] # one entry per power of the field
-    return _sigma(chans,norm,axes,_axis(current),channel,T,mu,tau,omega)
+    return _sigma(chans,norm,axes,_axis(current),channel,T,fermi,tau,omega)
 
 
-def nonlinear_drude_components(h,l,channel="spin",nk=100,T=0.01,mu=0.,
+@keywords.renamed_keywords(mu='fermi')
+def nonlinear_drude_components(h,l,channel="spin",nk=100,T=None,fermi=0.,
         tau=1.,omega=0.,degeneracy_tol=1e-8):
     """Every component of the l-th order conductivity, as
     {"x^l1 y^l2 z^l3;b": value}: the l field powers split between the
@@ -513,10 +523,11 @@ def nonlinear_drude_components(h,l,channel="spin",nk=100,T=0.01,mu=0.,
     involves k_z (a d_xz form factor) responds only in components with a
     z. They share one k-mesh, one set of Bloch phases and one perturbation
     expansion, so this is much cheaper than the equivalent individual
-    calls."""
+    calls. T=None is temperaturetk.defaults.FERMI_SURFACE_T (0.05)."""
+    T = fermi_surface_temperature(T)
     chans,norm = _channels(h,nk,degeneracy_tol=degeneracy_tol)
     if channel=="spin": _spin_splitting_guard(chans)
-    return _components(chans,norm,l,channel,T,mu,tau,omega)
+    return _components(chans,norm,l,channel,T,fermi,tau,omega)
 
 
 def _directions(chans):
@@ -542,7 +553,8 @@ def _components(chans,norm,l,channel,T,mu,tau,omega):
     return out
 
 
-def nonlinear_drude_orders(h,lmax=6,channel="spin",nk=100,T=0.01,mu=0.,
+@keywords.renamed_keywords(mu='fermi')
+def nonlinear_drude_orders(h,lmax=6,channel="spin",nk=100,T=None,fermi=0.,
         tau=1.,omega=0.,degeneracy_tol=1e-8):
     """Selection-rule sweep: for each order l = 0..lmax, the largest
     |sigma^{x^l1 y^l2 z^l3 ; b}| over all of that order's components, those
@@ -561,9 +573,11 @@ def nonlinear_drude_orders(h,lmax=6,channel="spin",nk=100,T=0.01,mu=0.,
     tidiness: on a multiorbital cell the cost is dominated by the
     perturbation expansion of the band energies, which is computed once to
     the highest order needed and then cached, so the whole sweep costs about
-    what its top order alone would."""
+    what its top order alone would. T=None is
+    temperaturetk.defaults.FERMI_SURFACE_T (0.05)."""
+    T = fermi_surface_temperature(T)
     chans,norm = _channels(h,nk,degeneracy_tol=degeneracy_tol)
     if channel=="spin": _spin_splitting_guard(chans)
     for (s,c) in chans: c.prepare(lmax+1) # one expansion, to the top order
-    return [max(abs(v) for v in _components(chans,norm,l,channel,T,mu,tau,
+    return [max(abs(v) for v in _components(chans,norm,l,channel,T,fermi,tau,
         omega).values()) for l in range(lmax+1)]

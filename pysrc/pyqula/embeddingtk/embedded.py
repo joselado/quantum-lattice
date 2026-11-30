@@ -113,7 +113,13 @@ def get_dm(self,delta=1e-2,emin=-10.,eps=1e-4,**kwargs):
     the two diamond crystals that were measured, and each point
     diagonalizes the nk^3 mesh again, so pass an nk that resolves the
     bands, not the default of the real-axis sweeps
-    (future_development/qtci_dos_green.md).
+    (future_development/qtci_dos_green.md). In 2d, in the default
+    gf_mode "adaptive", Embedding.get_density_matrix integrates
+    embedding.ContourGreen instead: the contour points take a mesh tied to
+    their distance to the real axis (embedding.contour_mesh), since the
+    integrand over k is smooth there, and no nk of the caller is read.
+    With gf_mode="renormalization" the nk of the caller is used, and by
+    default it is tied to that distance too (embedding.resolve_nk).
     """
     if getattr(getattr(self,"selfenergy",None),"analytic",True) is False:
         raise NotImplementedError("the density matrix of an embedded "

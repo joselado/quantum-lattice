@@ -39,7 +39,7 @@ def get_klist(g,ns,nk=100,write=None):
         k0 = kv[i] # first vector
         knorm = np.sqrt(kn.dot(kn)) # norm
         nki = int(nk*knorm) # number of points
-        kinds.append(nki+sum(kinds)) # store
+        kinds.append(kinds[-1]+nki) # index of the next vertex
         dk = np.linspace(0.,1.,nki,endpoint=False) # create increment
         for ik in dk:
             ks.append(k0 + ik*kn) # new vector
@@ -389,7 +389,7 @@ def get_kpath(g,kpath=None,**kwargs):
     else: return np.array(kpath) # assume is a valid list of vectors
 
 
-def get_qpath(g,qpath=None,nq=None,nq_default=20):
+def get_qpath(g,qpath=None,nq=None,nq_default=20,write=None):
     """Return the q-path of a routine that scans the momentum of a
     collective mode (magnons, plasmons, excitons).
 
@@ -400,11 +400,13 @@ def get_qpath(g,qpath=None,nq=None,nq_default=20):
     with nq=26 gives 26 points from 0 to 1/2; with nq equal to the number
     of vectors, the vectors are the points. For a default or a labeled
     path, nq is the density of points as in get_kpath, nq_default when
-    not given."""
+    not given. A default or a labeled path also writes KPOINTS_BANDS.OUT
+    and BANDLINES.OUT, as get_kpath does, unless write=False."""
+    write = filewrite.resolve(write,True) # the call, else the global switch
     if qpath is not None and type(qpath[0])!=str and nq is not None:
         return interpolate_path(g,qpath,nq)
     if nq is None: nq = nq_default
-    return get_kpath(g,qpath,nk=nq)
+    return get_kpath(g,qpath,nk=nq,write=write)
 
 
 def interpolate_path(g,vertices,n):

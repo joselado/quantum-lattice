@@ -1,11 +1,10 @@
-__version__ = "0.0.97"
+__version__ = "0.0.98"
 
 # from . import geometry
 # from . import hamiltonians
 # from . import ldos
 # from . import embedding
 # from . import gap
-# from . import massive_green
 # from . import operators
 # from . import wannier
 # from . import topology
@@ -23,6 +22,5 @@ __version__ = "0.0.97"
 # from . import supercell
 # from . import skeleton
 # from . import multilayers
-# from . import hybrid
 # from . import junctions
 # from . import multicell

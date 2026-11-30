@@ -67,7 +67,11 @@ Differentiating, the bracket becomes Garcia's Gamma_nm, and
 s = sqrt(1-e^2), t = arccos e. This holds the Fermi sea (Streda) part, so
 it gives the quantized Hall conductivity of a Chern insulator at any
 Fermi level in the gap. The moments do not depend on the Fermi level or on
-the temperature, so a scan in the Fermi level is almost free.
+the temperature, so a scan in the Fermi level is almost free. The Fermi sea
+part is antisymmetric, so the code keeps the antisymmetric part of this
+integral and takes the symmetric part from the Kubo-Greenwood formula 1)
+at w = 0, which has no boundary term at the bottom of the Fermi sea (see
+bastin; with the Lorentz kernel that term made sigma_xx wrong).
 
 Resolution
 ----------
@@ -93,12 +97,15 @@ memory= budget. When B < M the left set is recomputed M/B times, so a
 smaller memory costs more sparse products but never more memory.
 """
 import functools
+from .. import keywords
 import numpy as np
 import scipy.sparse as sp
 from numba import jit, prange
 
 from .. import parallel
 from .. import klist
+from ..temperaturetk.defaults import kubo_temperature
+from ..temperaturetk.defaults import fermi_surface_temperature
 from ..kpmtk import kernels as kpmkernels
 
 
@@ -284,10 +291,12 @@ def get_kernel_names():
     return list(_kernels)
 
 
-def _check_kernel(kernel):
+def _check_kernel(kernel,what="the KPM conductivity"):
+    kernel = keywords.canonical(kernel,_kernels) # any case
     if kernel not in _kernels: raise ValueError("unknown kernel '"
-            +str(kernel)+"' for the KPM conductivity; it must be one of "
+            +str(kernel)+"' for "+what+"; it must be one of "
             +str(get_kernel_names()))
+    return kernel
 
 
 def _single_width(kernel,delta):
@@ -301,7 +310,7 @@ def npol_from_delta(a,delta,kernel="jackson",lorentz_lambda=3.):
     """Number of polynomials (M = 2 npol moments) for which a single
     transition gives an absorption line of half width delta, for a
     spectrum rescaled by a"""
-    _check_kernel(kernel)
+    kernel = _check_kernel(kernel)
     if not np.isfinite(delta) or delta<=0.: raise ValueError(
         "delta is the half width of the absorption line of a transition "
         "and sets the number of Chebyshev polynomials; it must be a "
@@ -314,7 +323,7 @@ def npol_from_delta(a,delta,kernel="jackson",lorentz_lambda=3.):
 def line_width(a,npol,kernel="jackson",lorentz_lambda=3.):
     """Half width of the absorption line of one transition at the center of
     the spectrum, the inverse of npol_from_delta"""
-    _check_kernel(kernel)
+    kernel = _check_kernel(kernel)
     M = 2*npol
     if kernel=="jackson": eta = kpmkernels.jackson_hwhm(a,npol)
     else: eta = lorentz_lambda*a/M
@@ -351,9 +360,9 @@ def _probe_blocks(n,trace,ntries,rng,exact_block=64):
     else: _check_trace(trace)
 
 
-def _check_trace(trace):
+def _check_trace(trace,what="the KPM conductivity"):
     if trace not in _traces: raise ValueError("unknown trace '"+str(trace)
-            +"' for the KPM conductivity; it must be one of "
+            +"' for "+what+"; it must be one of "
             +str(get_trace_names()))
 
 
@@ -369,6 +378,9 @@ def _vector_moments(H,vs,X,a,b,M,memory):
     array (nd,nd,M,M). The right set is streamed in blocks of B
     polynomials, and for each block the left set is run again"""
     nd = len(vs)
+    # no Cartesian direction carries a current (a crystal without
+    # hopping): there are no moments, and the conductivity is zero
+    if nd==0: return np.zeros((0,0,M,M),dtype=np.complex128)
     n,ncol = X.shape
     B = _block_size(n,ncol,nd,M,memory)
     mu = np.zeros((nd,nd,M,M),dtype=np.complex128)
@@ -423,7 +435,7 @@ class _Setup(_Bounds):
     number of moments of the resolution"""
     def __init__(self,h,nk=1,delta=0.1,npol=None,kernel="jackson",
             lorentz_lambda=3.,scale=None,volume=None):
-        _check_kernel(kernel)
+        kernel = _check_kernel(kernel)
         super().__init__(h,nk=nk,scale=scale,volume=volume)
         if npol is None:
             npol = npol_from_delta(self.a,delta,kernel=kernel,
@@ -1022,7 +1034,29 @@ def reactive_part(st,mu,energies,fermi=0.,T=0.,ne=None,spacing=None):
 
 def bastin(st,mu,fermis,T=0.,ne=None):
     """DC conductivity tensor (Kubo-Bastin), (len(fermis),3,3) real, from
-    one set of moments (see the module docstring)"""
+    one set of moments (see the module docstring).
+
+    The antisymmetric part (the Hall conductivity) is the Bastin integral
+    over the Fermi sea. The symmetric part is the Kubo-Greenwood formula
+    at w = 0, absorptive(), from the same moments. For exact delta
+    functions the two give the same symmetric part, since the Fermi sea
+    term of the Bastin formula is antisymmetric (Streda; Crepieux and
+    Bruno, PRB 64, 014416 (2001)), and with the Jackson kernel they agree
+    to all digits. But the symmetric part of the Bastin integral is the
+    Fermi surface term integrated by parts, and it keeps the boundary term
+    at the lower end of the Fermi sea. With the Lorentz kernel the tails of
+    the delta functions reach the end of the rescaled spectrum, where the
+    integrand carries 1/(1-e^2)^2, and this term gave sigma_xx = -3 in the
+    gap of a Chern insulator. The Kubo-Greenwood route has no such term"""
+    out = _bastin_integral(st,mu,fermis,T=T,ne=ne)
+    for i,mf in enumerate(np.atleast_1d(fermis)):
+        kg = absorptive(st,mu,[0.],fermi=float(mf),T=T,ne=ne)[0].real
+        out[i] = (kg + kg.T)/2. + (out[i] - out[i].T)/2.
+    return out
+
+
+def _bastin_integral(st,mu,fermis,T=0.,ne=None):
+    """The Bastin integral of the module docstring, every component"""
     M = st.M
     a,b = st.a,st.b
     fermis = np.atleast_1d(np.array(fermis,dtype=np.float64))
@@ -1253,7 +1287,7 @@ def optical_conductivity(h,energies=None,nk=1,T=None,delta=0.1,
     _check_trace(trace)
     if energies is None: energies = np.linspace(0.,4.,100)
     energies = np.array(energies,dtype=np.float64)
-    if T is None: T = delta # same default as kubo.optical_conductivity
+    T = kubo_temperature(T,delta) # T=None is T=delta
     st = _Setup(h,nk=nk,delta=delta,npol=npol,kernel=kernel,
             lorentz_lambda=lorentz_lambda,scale=scale,volume=volume)
     samples,musum = [],0.
@@ -1281,7 +1315,7 @@ def optical_conductivity(h,energies=None,nk=1,T=None,delta=0.1,
 def _dc_bastin(h,fermi,nk,T,delta,npol,ntries,kernel,lorentz_lambda,trace,
         seed,scale,memory,volume,ne):
     """Samples of the Kubo-Bastin tensor, (len(fermi),3,3) each"""
-    if T is None: T = delta
+    T = kubo_temperature(T,delta) # T=None is T=delta
     if kernel is None: kernel = "jackson"
     st = _Setup(h,nk=nk,delta=delta,npol=npol,kernel=kernel,
             lorentz_lambda=lorentz_lambda,scale=scale,volume=volume)
@@ -1370,11 +1404,12 @@ def dc_conductivity(h,fermi=0.,nk=1,T=None,delta=0.1,npol=None,ntries=10,
     delta, npol, kernel, lorentz_lambda
       the resolution: npol polynomials (2 npol moments), or the npol for
       which a transition line has half width delta, and the kernel,
-      "jackson" (default) or "lorentz". With "lorentz" the Kubo-Bastin
-      sigma_xx is wrong (-3 in the gap of a Chern insulator, measured on
-      14 November 2026, see future_development/kpm_optical_conductivity.md),
-      while sigma_xy is right, so keep the default. The "singleshot" mode
-      takes delta alone
+      "jackson" (default) or "lorentz". The symmetric part of the tensor
+      is the Kubo-Greenwood formula at w=0 and the antisymmetric part the
+      Fermi sea integral, so both kernels work; with "lorentz" a gap keeps
+      a small sigma_xx from the Lorentzian tails of the delta functions
+      (about 2e-4 in the gap of the Haldane model at npol=200). The
+      "singleshot" mode takes delta alone
     ntries, trace, seed
       number of random vectors, "stochastic" or "exact" trace, and the
       seed of the random vectors
@@ -1397,6 +1432,7 @@ def dc_conductivity(h,fermi=0.,nk=1,T=None,delta=0.1,npol=None,ntries=10,
     real; with return_error=True the tuple (sigma, error)
     """
     _check_trace(trace)
+    mode = keywords.canonical(mode,_dc_modes) # any case
     if mode not in _dc_modes: raise ValueError("unknown mode "+repr(mode)
             +" for the DC conductivity, accepted values are "
             +", ".join(get_dc_mode_names()))
@@ -1416,12 +1452,15 @@ def dc_conductivity(h,fermi=0.,nk=1,T=None,delta=0.1,npol=None,ntries=10,
     return sigma
 
 
-def sum_rule_weight(h,nk=1,T=0.,fermi=0.,npol=200,ntries=10,
+def sum_rule_weight(h,nk=1,T=None,fermi=0.,npol=200,ntries=10,
         trace="stochastic",seed=None,scale=None,volume=None):
     """Diamagnetic weight W_ab = Tr[f(H) d2H/dK_a dK_b]/V of the f-sum rule,
     int Re sigma_aa(w) dw = pi W_aa over the whole real axis, from a single
     Chebyshev expansion of the Fermi function with the Jackson kernel.
+    T=None is temperaturetk.defaults.FERMI_SURFACE_T (0.05), the default of
+    conductivity.sum_rule_weight, the same quantity on the band route.
     Returns a real 3x3 array"""
+    T = fermi_surface_temperature(T)
     parallel.set_num_threads()
     st = _Setup(h,nk=nk,npol=npol,scale=scale,volume=volume)
     M = st.M

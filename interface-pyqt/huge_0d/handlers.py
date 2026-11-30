@@ -126,7 +126,7 @@ def show_spatial_dos(qtwrap):
       ldos.ldos0d_wf(h,e = energy,
                      delta = delta,
                      num_wf = int(get("nwaves_dos")),
-                     robust=True,tol=delta/1000)
+                     robust=True) # pyqula's own Krylov solve sets the tolerance
   mode_dosmap = getbox("mode_dosmap") # one shot or video
   if mode_dosmap=="Single shot":
     energy = get("energy_spatial_DOS") # one shot

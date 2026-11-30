@@ -142,6 +142,15 @@ def _bloch_data(h):
 _last_mesh = None # what the last Fermi search reconstructed, see _shift_from
 
 
+def forget_search():
+    """Drop the energies and eigenpairs the last Fermi search kept. The
+    mean-field loop calls it once its last density matrix and band energy
+    are done, so that the record, up to simplexdm.max_memory_gb, is not
+    held after the loop returns"""
+    global _last_mesh
+    _last_mesh = None
+
+
 def _shift_from(h,last,R,tolerance):
     """c when h is the Hamiltonian of the last Fermi search plus c times the
     identity, on the same mesh and at the same tolerance; None otherwise"""
@@ -181,8 +190,9 @@ def get_fermi4filling_qtci(h,filling,nk=None,T=1e-7,tolerance=1e-6,
     the qtci density matrix: the triangle charge of the band energies
     reconstructed on the 2^R mesh, which is continuous in the Fermi
     level, so the filling is reached exactly on that mesh. The energies
-    and the eigenpairs are kept, so that the density matrix of h shifted
-    by this level does not diagonalize the same points again. For a
+    and the eigenpairs are kept, below simplexdm.max_memory_gb, until the
+    next search or forget_search(), so that the density matrix of h
+    shifted by this level does not diagonalize the same points again. For a
     Bogoliubov-de Gennes Hamiltonian the triangle weights are the step of
     exact diagonalization (see dmtk/simplexdm.py), so the count is the one
     of exact diagonalization on the normal state of the same 2^R x 2^R
@@ -191,7 +201,7 @@ def get_fermi4filling_qtci(h,filling,nk=None,T=1e-7,tolerance=1e-6,
     keep_mesh=True also keeps the simplices of the mesh, for the one
     density matrix of h shifted by this level that follows (the loop of
     scftk.densitydensity passes it), so that they are built once per
-    iteration; the eigenpairs are kept in any case"""
+    iteration; the eigenpairs are kept with or without it"""
     global _last_mesh
     if h.has_eh:
         from ..spectrum import get_fermi4filling as get_fermi4filling_ed
@@ -213,6 +223,7 @@ def get_fermi4filling_qtci(h,filling,nk=None,T=1e-7,tolerance=1e-6,
         _last_mesh = dict(R=R,tolerance=tolerance,es=es,eigen=eigen,
                 ranks=ranks,bloch=(data[0].copy(),data[1].copy()),
                 simplex_mesh=smesh if keep_mesh else None)
+    else: _last_mesh = None # nor the record of an earlier Hamiltonian
     return mu
 
 
@@ -256,9 +267,12 @@ def dm_entries_qtci(h,needed,nk=None,T=1e-7,tolerance=1e-6,bloechl=None,
         _multiplet_average(e,W,_degeneracy_tol(e))
         ph = np.exp(2j*np.pi*(np.asarray(ks)@dvecs.T)) # (k,entry)
         return (W*ph[:,None,:]).reshape(len(ks),nb*ne)
-    ds = sorted({tuple(int(x) for x in d) for (d,i,j) in needed}
-            |{tuple(int(x) for x in e[0]) for e in entries})
-    dm = {d: np.zeros((norb,norb),dtype=np.complex128) for d in ds}
+    # each interpolated entry fills (d,i,j) and its partner (-d,j,i), so
+    # the working matrices are those of the directions of the entries and
+    # of their opposites, whether or not the opposites were asked for
+    work = {e[0] for e in entries}
+    work |= {tuple(-x for x in d) for d in work}
+    dm = {d: np.zeros((norb,norb),dtype=np.complex128) for d in work}
     xranks = []
     if ne>0:
         X,ncalls,xranks = qtci_stacked_fields(evaluate,R,nb*ne,
@@ -275,8 +289,9 @@ def dm_entries_qtci(h,needed,nk=None,T=1e-7,tolerance=1e-6,bloechl=None,
             if d==(0,0,0) and i==j: x = x.real
             dm[d][i,j] = x
             dm[tuple(-y for y in d)][j,i] = np.conj(x)
-    # only the entries asked for, as the other backends that compute a
-    # subset leave the rest at zero
+    # only the entries and the directions asked for, as the other
+    # backends that compute a subset leave the rest at zero
+    ds = sorted({tuple(int(x) for x in d) for (d,i,j) in needed})
     out = {d: np.zeros((norb,norb),dtype=np.complex128) for d in ds}
     for (d,i,j) in needed:
         d = tuple(int(x) for x in d)

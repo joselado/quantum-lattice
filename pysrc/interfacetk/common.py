@@ -157,7 +157,7 @@ def get_dos(h,window,silent=False):
     if mode=="Green":
       h.get_dos(delta=delta,nk=nk,energies=energies,mode="Green",operator=op) # compute DOS
     elif mode=="KPM":
-      h.get_dos(delta=delta,nk=nk,energies=energies,use_kpm=True,operator=op) # compute DOS
+      h.get_dos(delta=delta,nk=nk,energies=energies,mode="KPM",operator=op) # compute DOS
     else:
       h.get_dos(delta=delta,nk=nk,energies=energies,operator=op) # compute DOS
     if not silent: execute_script("ql-dos --input DOS.OUT")
@@ -373,7 +373,7 @@ _VINTERACTION_SOLVER_NAMES = {"error_gradient": "lbfgs", "linear_mixing": "fixed
                                "krylov": "newton_krylov"}
 
 def get_scf_solver_kwargs(h,window,for_vjinteraction):
-    """use_jax=True/solver=.../maxite=... kwargs for the SCF solver
+    """use_jax=True/solver=.../maxiter=... kwargs for the SCF solver
     dropdown + max-iterations field, or {} when the solver choice doesn't
     apply. use_jax=True only supports a normal-state (has_eh=False)
     Hamiltonian, and jax is a required dependency (requirements.txt) - but
@@ -383,17 +383,17 @@ def get_scf_solver_kwargs(h,window,for_vjinteraction):
     Hamiltonian (swave/pwave pairing added in generate_hamiltonian) or a
     missing jax both silently fall back to the existing plain-mixing
     behavior instead of raising, since the dropdown offers no "default"
-    option to fall back to explicitly. maxite is always returned
+    option to fall back to explicitly. maxiter is always returned
     (independent of jax/pairing) since it's honored by both the jax and
     plain-mixing SCF loops."""
-    maxite = int(window.get("scf_maxite",default=100))
-    if h.has_eh: return dict(maxite=maxite)
+    maxiter = int(window.get("scf_maxite",default=100))
+    if h.has_eh: return dict(maxiter=maxiter)
     import importlib.util
-    if importlib.util.find_spec("jax") is None: return dict(maxite=maxite) # stale install missing it
+    if importlib.util.find_spec("jax") is None: return dict(maxiter=maxiter) # stale install missing it
     solver = window.getbox("scf_solver")
     if for_vjinteraction: solver = _VJINTERACTION_SOLVER_NAMES.get(solver,solver)
     else: solver = _VINTERACTION_SOLVER_NAMES[solver]
-    return dict(use_jax=True,solver=solver,maxite=maxite)
+    return dict(use_jax=True,solver=solver,maxiter=maxiter)
 
 
 def _scf_has_pairing(qtwrap):
@@ -423,13 +423,13 @@ def pyqula_code_scf_block(qtwrap,richer=False):
     code" tab (called from a mode's own get_pyqula_code() when the SCF
     switch is on) - a literal mirror of solve_scf() above (richer=False,
     used by 0d.py/1d.py, which call this file's own solve_scf()) or of
-    2d.py's own richer solve_scf() (richer=True: passes maxerror=<scf_error>
+    2d.py's own richer solve_scf() (richer=True: passes tol=<scf_error>
     instead of T=<smearing_scf>, and has no extra_electron term in its
     filling). Branches on hamiltoniantype.wants_spin(qtwrap) the same way
     solve_scf() branches on h.has_spin - the emitted
     h.get_mean_field_hamiltonian(...) call gets J1/J2/J3 for a spinful
     Hamiltonian (for_vjinteraction=True for the solver-name translation
-    below), and no J1/J2/J3 plus load_mf=False for a spinless one (the
+    below), and no J1/J2/J3 for a spinless one (the
     bound method routes the two cases to VJinteraction/Vinteraction
     respectively, matching solve_scf()'s own branch)."""
     get = qtwrap.get
@@ -450,12 +450,11 @@ def pyqula_code_scf_block(qtwrap,richer=False):
     if has_spin:
         kwargs += ["J1=%r" % get("J1"), "J2=%r" % get("J2"), "J3=%r" % get("J3")]
     kwargs.append("mf=mf")
-    if not has_spin: kwargs.append("load_mf=False")
     kwargs.append("mix=%r" % get("mix_scf"))
-    if richer: kwargs.append("maxerror=%r" % get("scf_error",default=1e-5))
+    if richer: kwargs.append("tol=%r" % get("scf_error",default=1e-5))
     else: kwargs.append("T=%r" % get("smearing_scf"))
     kwargs.append("verbose=1")
-    kwargs.append("maxite=%d" % int(get("scf_maxite",default=100)))
+    kwargs.append("maxiter=%d" % int(get("scf_maxite",default=100)))
     import importlib.util
     if importlib.util.find_spec("jax") is not None and not _scf_has_pairing(qtwrap):
         kwargs.append("use_jax=True")
@@ -532,7 +531,7 @@ def solve_scf(h,window):
   else:
     scf = meanfield.Vinteraction(h,check_convergence=False,
                   nk=nk,filling=filling,U=U,V1=V1,V2=V2,
-                  mf=mf,load_mf=False,T=T,
+                  mf=mf,T=T,
                   mix=mix,
                   verbose=1,
                   **get_scf_solver_kwargs(h,window,for_vjinteraction=False)
@@ -551,7 +550,7 @@ def solve_scf(h,window):
 
 
 def solve_scf_identify_symmetry_breaking(h,window):
-  """Perform a selfconsistent calculation, converging on a maxerror
+  """Perform a selfconsistent calculation, converging on a tol
   threshold (the "SCF error" field) rather than solve_scf()'s thermal
   smearing, then identify and report the broken symmetry - used by 2d.py
   and 3d.py, which need this richer variant instead of plain solve_scf().
@@ -579,14 +578,14 @@ def solve_scf_identify_symmetry_breaking(h,window):
     scf = meanfield.VJinteraction(h,check_convergence=False,
                   nk=nk,filling=filling,U=U,V1=V1,V2=V2,
                   J1=J1,J2=J2,J3=J3,
-                  mf=mf,mix=mix,maxerror=error,verbose=1,
+                  mf=mf,mix=mix,tol=error,verbose=1,
                   **get_scf_solver_kwargs(h,window,for_vjinteraction=True)
                   )
   else:
     scf = meanfield.Vinteraction(h,check_convergence=False,
                   nk=nk,filling=filling,U=U,V1=V1,V2=V2,
-                  mf=mf,load_mf=False,
-                  mix=mix,maxerror=error,verbose=1,
+                  mf=mf,
+                  mix=mix,tol=error,verbose=1,
                   **get_scf_solver_kwargs(h,window,for_vjinteraction=False)
                   )
   warn_if_scf_unconverged(scf,window)
@@ -844,7 +843,7 @@ def pickup_hamiltonian(qtwrap,initialize,do_scf=False,solve=None):
     handler (it calls initialize() itself) - pass it so an automatic
     solve triggered here runs the exact same code a manual click would,
     which matters for 2d.py/3d.py: their own solve_scf() differs from
-    this file's solve_scf() (adds maxerror/identify_symmetry_breaking), so
+    this file's solve_scf() (adds tol/identify_symmetry_breaking), so
     defaulting to this file's version here would silently give a
     different (and overwrite an already-converged) result for those two
     modes. Falls back to this file's own solve_scf() if not given."""

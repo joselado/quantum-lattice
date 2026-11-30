@@ -66,15 +66,17 @@
 # Units and sign. The result is in units of e^2/h, and in a gap it is the
 # Chern number of h.get_chern() for a right-handed lattice basis (a1 x a2
 # along +z). The curvature here is Cartesian while get_chern works in the
-# reduced coordinates, so for a left-handed basis we expect the two to
-# differ by a sign (reasoned, not tested). conductivity.py and
+# reduced coordinates, so for a left-handed basis the two differ by a sign
+# (tests/geometry/test_lattice_handedness.py). conductivity.py and
 # conductivitytk/kpmkubo.py give sigma_xy in units of e^2/hbar with
 # sigma_xy 2 pi = -C, so the same physical quantity there is
 # -anomalous_hall_conductivity/(2 pi).
+from .. import keywords
 import numpy as np
 from numba import jit, prange
 
 from .. import parallel
+from ..temperaturetk.defaults import fermi_sea_temperature
 
 
 default_nk = 100 # k-points per direction when the caller gives none
@@ -198,7 +200,7 @@ def get_integration_names():
     return list(_integrations)
 
 
-def anomalous_hall_conductivity(h,fermi=0.,T=0.,nk=default_nk,
+def anomalous_hall_conductivity(h,fermi=0.,T=None,nk=default_nk,
         integration="triangle",bloechl=None,degeneracy_tol=1e-6,
         direction="xy"):
     """Intrinsic anomalous Hall conductivity of a 2D or 3D Hamiltonian, the
@@ -222,7 +224,9 @@ def anomalous_hall_conductivity(h,fermi=0.,T=0.,nk=default_nk,
     fermi : float or array
       Fermi level(s); the mesh is diagonalized once for all of them
     T : float
-      temperature of the Fermi function, T=0 is the step
+      temperature of the Fermi function. None (the default) is
+      temperaturetk.defaults.FERMI_SEA_T, T=0, the step: a Fermi-sea
+      integral has an exact T=0 limit on the triangles
     nk : int
       k-points per direction of the uniform mesh
     integration : str
@@ -247,6 +251,7 @@ def anomalous_hall_conductivity(h,fermi=0.,T=0.,nk=default_nk,
     -------
     a float, or an array with one value per Fermi level
     """
+    integration = keywords.canonical(integration,_integrations) # any case
     if integration not in _integrations:
         raise ValueError("unknown integration "+repr(integration)+" for the "
                 "anomalous Hall conductivity; it must be one of "
@@ -257,7 +262,7 @@ def anomalous_hall_conductivity(h,fermi=0.,T=0.,nk=default_nk,
                 "the plane, direction='xy' or 'yx', got direction="
                 +repr(direction))
     if bloechl is None: bloechl = bloechl_default
-    T = 0. if T is None else float(abs(T))
+    T = float(abs(fermi_sea_temperature(T)))
     es,om,cellvol,tol = band_curvature_mesh(h,nk=nk,
             degeneracy_tol=degeneracy_tol,direction=direction)
     wf = _integrations[integration]

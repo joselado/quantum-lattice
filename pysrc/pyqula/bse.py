@@ -64,6 +64,7 @@ from .bsetk.spectral import exciton_kdos_bands, exciton_structure_factor
 from .bsetk.spinflip import (goldstone_residual, magnon_bands_tdhf,
                              magnon_energies)
 from .bsetk.topology import exciton_chern, magnon_chern
+from .bsetk.thermalhall import magnon_thermal_hall
 
 
 def get_bse(h,**kwargs):
@@ -73,6 +74,7 @@ def get_bse(h,**kwargs):
 
 def exciton_energies(h,n=None,**kwargs):
     """Return the exciton energies of a mean-field Hamiltonian"""
+    kwargs.setdefault("vectors",False) # only the energies are read
     return get_bse(h,**kwargs).get_energies(n=n)
 
 
@@ -90,6 +92,7 @@ def exciton_states(h,n=None,**kwargs):
 def exciton_binding_energies(h,n=None,**kwargs):
     """Return the exciton binding energies, i.e. how far below the lowest
     independent-particle transition each exciton lies. Positive is bound"""
+    kwargs.setdefault("vectors",False) # only the energies are read
     return get_bse(h,**kwargs).get_binding_energies(n=n)
 
 
