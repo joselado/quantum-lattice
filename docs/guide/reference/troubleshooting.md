@@ -40,7 +40,7 @@ Every failure appears as a message bar at the top of the window, also when the a
 
 ## Self-consistent mean field
 
-- **"SCF not converged".** The loop stopped at its maximum number of iterations, and the results use its last iteration. The message stays until you close it. Raise Max iterations, lower Mixing, or try a different Initialization, see [Self-consistent mean field](../scf.md).
+- **"SCF not converged".** The loop stopped at its maximum number of iterations, and the results use its last iteration. The message stays until you close it. Raise Max iterations, lower Mixing, or try a different Initialization, see [Self-consistent mean field](../scf.md). When the message instead quotes pyqula's reason, for instance the chemical potential of a paired state or occupations at zero temperature, more iterations do not help: what holds the loop is the setup itself, and the reason says what to change.
 - **An SCF result looks old.** Any change to a field of the Hamiltonian, and any atom removal, marks the stored mean-field solution as outdated, so the next calculation solves it again. Press Solve SCF to force a new solution.
 
 ## Saving and loading

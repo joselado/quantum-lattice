@@ -224,3 +224,43 @@ def test_fermi_surface_plot_reads_the_dos_of_its_own_folder():
     src = open(path).read()
     assert 'np.genfromtxt(folder+"/DOS.OUT")' in src
     assert 'np.genfromtxt("DOS.OUT")' not in src
+
+
+def test_scf_held_by_a_structural_cause_says_why():
+    """When pyqula records what held an unconverged loop (scf.held_by: a
+    paired state's chemical potential, T=0 steps, ...), more iterations
+    cannot help, so the warning gives pyqula's reason instead of the
+    max-iterations advice."""
+    class SCF:
+        converged = False; held_by = "stop_file"; held_message = None
+        iterations = 7; residual = 1.0; tol = 1e-6
+        charge = charge0 = charge_residual = None
+    common.warn_if_scf_unconverged(SCF(), Form(scf_maxite="100"))
+    title, content = open(qtwrap.WARNINGS_FILE).read().strip().split("\t")
+    assert title == "SCF not converged"
+    assert "STOP file" in content and "Raise Max" not in content
+
+
+def test_iets_ldos_refuses_a_large_island():
+    """The real-space IETS costs the fifth power of the number of sites,
+    so an island above the limit is refused with a time estimate before
+    pyqula starts, rather than running for hours."""
+    from pyqula import islands
+    g = islands.get_geometry(n=6, nedges=6, rot=0., geo=geometry.honeycomb_lattice())
+    assert len(g.r) > common.IETS_LDOS_MAX_SITES
+    h = g.get_hamiltonian(has_spin=True)
+    with pytest.raises(ValueError, match="fifth power of the number of sites"):
+        common.get_iets_ldos(h, Form(window_iets="1.0", delta_iets="0.05"))
+
+
+def test_multildos_without_a_state_count_asks_for_all_states():
+    """Only tbg has the number-of-states field; elsewhere it reads 0, and
+    num_bands=0 asked pyqula for no states at all."""
+    seen = {}
+    class H:
+        def reduce(self): return self
+        def get_multildos(self, **kwargs): seen.update(kwargs)
+    common.get_multildos(H(), Form(multildos_ewindow="1.0", multildos_nrep="1",
+        multildos_nk="1", multildos_delta="0.1", basis_ldos="Real space atomic orbitals",
+        ratomic_ldos="1.0"))
+    assert seen["num_bands"] is None

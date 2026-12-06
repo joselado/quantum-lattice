@@ -289,6 +289,12 @@ def get_iets_qdos(h,window):
 
 
 
+# the energies of the real-space IETS map, and the largest island it is
+# computed for: about 1.5 s per energy at 60 sites, so about a minute
+IETS_LDOS_ENERGIES = 40
+IETS_LDOS_MAX_SITES = 60
+
+
 def get_iets_ldos(h,window):
     """Get the real-space inelastic (spin-flip) response over a range of
     energies, all computed in a single call (h.get_iets_ldos accepts an
@@ -305,7 +311,19 @@ def get_iets_ldos(h,window):
     get = window.get
     ewin = get("window_iets")
     delta = get("delta_iets")
-    ne = 100 # match get_multildos's fixed energy count
+    ne = IETS_LDOS_ENERGIES
+    n = len(h.geometry.r)
+    if n>IETS_LDOS_MAX_SITES:
+        # pyqula builds the full 3N x 3N spin response of the island, at a
+        # cost that grows as the fifth power of the number of sites: on a
+        # 4-thread workstation 0.5 s per energy at 42 sites, 32 s at 96, so
+        # the default 193-site island would take about a day
+        hours = 0.5*(n/42.)**5*ne/3600.
+        raise ValueError("The real-space IETS builds the full spin response "
+            "of the island, and its cost grows as the fifth power of the "
+            "number of sites. This island has %d sites, which would take "
+            "roughly %.0f hours. Use an island of at most %d sites, by "
+            "lowering its Width in the Geometry tab." % (n,hours,IETS_LDOS_MAX_SITES))
     energies = np.linspace(-ewin,ewin,ne)
     r,ds = h.get_iets_ldos(e=energies,delta=delta) # (ne,nsites), all energies at once
     fs.rmdir("MULTILDOS") # remove any previous folder
@@ -502,6 +520,17 @@ def warn_if_scf_unconverged(scf,window):
   h.get_mean_field_hamiltonian() returns None then), and 2d/3d's saved the
   unconverged result with a warning only printed to stdout."""
   if scf.converged: return
+  if getattr(scf,"held_by",None): # pyqula names a cause the loop cannot fix
+    # (a paired state's chemical potential, T=0 steps, a STOP file, ...):
+    # the max-iterations advice would not help, so say what pyqula says
+    from pyqula.scftk import convergence
+    try: convergence.require_converged(scf)
+    except convergence.MeanFieldConvergenceError as e: why = str(e)
+    else: why = "pyqula gave no reason"
+    warn(window,"SCF not converged",
+        "The results use the last iteration of the self-consistent loop, "
+        "which did not converge. pyqula says: %s." % why)
+    return
   warn(window,"SCF not converged",
       "The self-consistent loop stopped after %d iterations without "
       "converging, so the results use its last iteration. Raise Max "
@@ -673,7 +702,9 @@ def get_multildos(h,window):
     ewin = window.get("multildos_ewindow")
     nrep = int(max([1,window.get("multildos_nrep")]))
     nk = int(max([1,window.get("multildos_nk")]))
-    numw = int(window.get("multildos_numw"))
+    # only tbg has the number-of-states field; a page without it reads 0,
+    # and num_bands=0 asks pyqula for no states at all: None means all of them
+    numw = int(window.get("multildos_numw")) or None
     ne = 100 # 100 points
     delta = window.get("multildos_delta")
     proj = window.getbox("basis_ldos")

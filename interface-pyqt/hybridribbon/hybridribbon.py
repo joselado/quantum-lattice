@@ -32,10 +32,11 @@ select_atoms_removal = lambda: common.select_atoms_removal(get_geometry,script="
 
 from interfacetk import latticeterms
 from interfacetk import hamiltoniantype
-latticeterms.connect(qtwrap,lambda: getbox("lattice"),dimensionality=1) # hide honeycomb-only
-                                                         # terms (Haldane,
-                                                         # Kane-Mele, valley)
-                                                         # for other lattices
+# hide honeycomb-only terms (Haldane, Kane-Mele, valley) for other lattices;
+# the chain is never cut into a ribbon, so it has no width in y and pyqula
+# refuses the Bulk/Surface projectors there
+latticeterms.connect(qtwrap,lambda: getbox("lattice"),dimensionality=1,
+    flat=lambda: getbox("lattice")=="Chain")
 
 # parameters set separately per part (y-slab) of the system, in the same
 # order Designer laid out the Upper/Lower (part 1/2) tabs - see

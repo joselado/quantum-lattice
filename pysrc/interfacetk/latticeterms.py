@@ -144,10 +144,12 @@ RESTRICTED_TERMS = [
 # name (None: the page doesn't restrict by lattice), its Hamiltonian type
 # (hamiltoniantype.HAMILTONIAN_TYPES) and the dimensionality of the
 # Hamiltonian it builds (None: not stated), and whether its geometry is
-# flat across the bulk/edge direction (None: not stated, see connect()).
-# connect() builds one per call.
+# flat across the bulk/edge direction (None: not stated, see connect()),
+# and the DOS mode its "dos_mode" dropdown shows (None: no such dropdown).
+# apply_term_restrictions() builds one per call.
 Context = namedtuple("Context", ["lattice_name", "hamiltonian_type",
-                                 "dimensionality", "flat"])
+                                 "dimensionality", "flat", "dos_mode"],
+                     defaults=(None,))
 
 
 def _follows(term):
@@ -213,7 +215,8 @@ ITEM_RULES = {
 # own place rather than the end. heavyfermion's own bands_color/fs_operator
 # lists (dispersive_electrons/kondo_sites/None) contain no ITEM_RULES item,
 # so they pass through unchanged.
-RESTRICTED_COMBOS = ["bands_color", "dos_operator", "operator_kdos",
+# dos_mode comes first: the DOS operator items follow the mode it shows
+RESTRICTED_COMBOS = ["dos_mode", "bands_color", "dos_operator", "operator_kdos",
                      "fs_operator", "topology_operator", "operator_chern",
                      "sweep_parameter", "scf_initialization"]
 
@@ -234,9 +237,44 @@ def _scf_guess_items(form):
     return items + ["random"] + _LATTICE_GUESSES
 
 
-def _item_allowed(item, context, exclude=()):
+# Rules for the items of one dropdown only, on top of ITEM_RULES: what an
+# item can do there depends on that dropdown's own calculation. Measured
+# by calling the DOS of every page, Hamiltonian type, DOS mode and operator:
+# pyqula's Green-function DOS exists only for 1d and 2d Hamiltonians and
+# needs an operator with a matrix that does not depend on k; its KPM DOS
+# only takes a projector (and its projector check fails on the sparse
+# bulk/edge operator of a spinless Hamiltonian, a pyqula bug to report).
+_GREEN_DOS_REFUSES = {"valley", "berry", "valleyberry", "ipr"}
+_KPM_DOS_TAKES = {"none", "electron", "hole", "bulk", "surface"}
+
+
+def _dos_operator_rule(item):
+    def rule(c):
+        if c.dos_mode == "Green": return item not in _GREEN_DOS_REFUSES
+        if c.dos_mode == "KPM":
+            if item not in _KPM_DOS_TAKES: return False
+            if item in ("bulk", "surface"): return c.hamiltonian_type != "Spinless"
+        return True
+    return rule
+
+
+COMBO_ITEM_RULES = {
+    "dos_mode": {"green": _in_dimensions(1, 2)},
+    "dos_operator": {item: _dos_operator_rule(item) for item in
+                     ["sx", "sy", "sz", "valley", "sublattice", "berry",
+                      "valleyberry", "ipr", "bulk", "surface", "xposition",
+                      "yposition", "zposition"]},
+    # the valley operator never commutes with the Hamiltonian of a finite
+    # island, so pyqula refuses its local Chern marker there
+    "operator_chern": {"valley": lambda c: c.dimensionality != 0},
+}
+
+
+def _item_allowed(item, context, exclude=(), combo_name=None):
     if item.lower() in exclude: return False
     rule = ITEM_RULES.get(item.lower())
+    if rule is not None and not rule(context): return False
+    rule = COMBO_ITEM_RULES.get(combo_name, {}).get(item.lower())
     return rule is None or rule(context)
 
 
@@ -385,11 +423,12 @@ def apply_term_restrictions(form, lattice_name, hamiltonian_type=hamiltoniantype
     if callable(flat): flat = flat()
     context = Context(lattice_name, hamiltonian_type, dimensionality, flat)
     exclude = {item.lower() for item in config.get("exclude_items", ())}
-    def allowed(item):
-        return _item_allowed(item, context, exclude)
     for combo_name in RESTRICTED_COMBOS:
         combo = getattr(form, combo_name, None)
         if combo is None: continue
+        if combo_name != "dos_mode" and getattr(form, "dos_mode", None) is not None:
+            context = context._replace(dos_mode=form.dos_mode.currentText())
+        allowed = lambda item, name=combo_name: _item_allowed(item, context, exclude, name)
         if combo_name == "scf_initialization":
             all_items = _scf_guess_items(form)
         else:
@@ -443,7 +482,12 @@ def connect(qtwrap, get_lattice_name, dimensionality=None, hamiltonian_type=None
     if restrict_widgets: form._term_lattice_name = get_lattice_name
     get_type = hamiltonian_type or (lambda: hamiltoniantype.get_type(qtwrap))
     def _update(*_args):
-        apply_term_restrictions(form, get_lattice_name(), get_type())
+        # rebuilding dos_mode (itself filtered) emits its own change signal,
+        # which lands here again: the outer pass already covers it
+        if getattr(form, "_applying_term_restrictions", False): return
+        form._applying_term_restrictions = True
+        try: apply_term_restrictions(form, get_lattice_name(), get_type())
+        finally: form._applying_term_restrictions = False
     # qtwrap.set_combobox() re-applies through this after refilling a
     # dropdown, for a mode that fills one only after calling connect()
     form._reapply_term_restrictions = _update
@@ -453,6 +497,16 @@ def connect(qtwrap, get_lattice_name, dimensionality=None, hamiltonian_type=None
     hamtype_widget = getattr(form, "hamiltonian_type", None)
     if hamtype_widget is not None:
         hamtype_widget.currentTextChanged.connect(_update)
+    # the DOS operator items follow the DOS mode (COMBO_ITEM_RULES). dos_mode
+    # is itself a filtered dropdown, so the user's pick is recorded as its
+    # wanted item before the update runs: otherwise the rebuild in that
+    # update would select the previous pick again
+    dos_mode_widget = getattr(form, "dos_mode", None)
+    if dos_mode_widget is not None:
+        def _on_dos_mode(text, combo=dos_mode_widget):
+            if not getattr(combo, "_restricting", False): combo._wanted = text
+            _update()
+        dos_mode_widget.currentTextChanged.connect(_on_dos_mode)
     for name in watch:
         widget = getattr(form, name, None)
         if widget is not None: widget.textChanged.connect(_update)

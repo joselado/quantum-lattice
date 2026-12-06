@@ -116,7 +116,8 @@ bulk/surface projectors up to 2d). The bulk/surface projectors also need
 extent across the bulk/edge direction (y in 1d, z in 2d), so a page whose
 geometry can be flat passes `flat=`: `True` for `2d`, `tmdc`,
 `impurity_embedding` and `spinspiral` (monolayers and chains only), a
-callable for `1d` (the Chain and Bichain lattices), `multilayergraphene`
+callable for `1d` (the Chain and Bichain lattices), `hybridribbon` (its
+Chain, never cut into a ribbon), `multilayergraphene`
 (one layer) and `2dslab` (builds the film and checks its z extent, with
 `watch=["thickness"]`, and so calls `connect()` after `get_geometry()` is
 defined). Most pass `lambda: getbox("lattice")`;
@@ -521,13 +522,32 @@ modes call into):
   `common.OPERATOR_LIST` is the full operator list the modes fill their
   operator menus with; it used to be pyqula's `operators.operator_list`,
   which upstream removed. Rules take a
-  `Context(lattice_name, hamiltonian_type, dimensionality, flat)`; `connect()`'s
+  `Context(lattice_name, hamiltonian_type, dimensionality, flat, dos_mode)`.
+  `COMBO_ITEM_RULES` holds the rules of one dropdown only, checked on top of
+  `ITEM_RULES`, for an item whose validity depends on that dropdown's own
+  calculation: `dos_mode` offers Green only in 1d and 2d (pyqula's
+  Green-function DOS has no 0d or 3d form), `dos_operator` follows the DOS
+  mode the page shows (`Context.dos_mode`: Green refuses the k-dependent
+  valley/Berry/valleyberry/IPR, KPM takes only the projectors None,
+  electron, hole, Bulk, Surface, and Bulk/Surface not on Spinless, where
+  pyqula's projector check fails on the sparse operator), and
+  `operator_chern` drops Valley on a 0d island. These sets were measured by
+  calling `get_dos()` on every page x Hamiltonian type x DOS mode x
+  operator, not taken from pyqula's messages. `dos_mode` is first in
+  `RESTRICTED_COMBOS`, and `connect()` re-applies the rules when it
+  changes. Two traps: the update for a dos_mode change must record the
+  new pick as that combo's `_wanted` item before it runs, or the rebuild
+  inside it selects the previous pick again (the Qt signal reaches the
+  update before `_restrict_combo_items()`'s own recorder); and rebuilding
+  dos_mode emits its change signal, so `connect()`'s update guards against
+  re-entry. `connect()`'s
   optional arguments (`dimensionality`, `hamiltonian_type`,
   `restrict_widgets`, `exclude_items`, `watch`, `flat`) are documented in its
   docstring and used per mode as the "Per-mode organization map" lists.
   `tests/test_operator_menus.py` resolves every offered operator on each
-  cheap page's built Hamiltonian, per Hamiltonian type - add a new operator
-  rule when it fails, not an exception in the test. A mode that reduce()s
+  cheap page's built Hamiltonian, per Hamiltonian type, and computes the
+  DOS for every operator offered under every DOS mode offered - add a new
+  operator rule when it fails, not an exception in the test. A mode that reduce()s
   the Hamiltonian it builds (hofstader1d) resolves an operator through
   `common.hamiltonian_for_operator()` first, which hands back a spinful copy
   for a spin operator; `get_dos()`/`get_fermi_surface()` only reduce() when

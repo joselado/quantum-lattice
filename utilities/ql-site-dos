@@ -76,7 +76,12 @@ def compute_dos(indices):
     index=i) only ever projects onto one site at a time) - a
     projector's expectation value is linear in the operator, so this is
     exactly the DOS of the selected group, not just one site in it."""
-    op_matrix = sum(h.get_operator("site",index=i).get_matrix() for i in indices)
+    # abs(): pyqula builds the site operator as an onsite energy, which in a
+    # Nambu basis is +1 on the electron and -1 on the hole, so the DOS of a
+    # particle-hole symmetric spectrum cancelled to zero. The whole Nambu
+    # site, as pyqula's own site LDOS takes it, summed over every site
+    # gives back Show DOS; for a normal Hamiltonian nothing changes.
+    op_matrix = sum(abs(h.get_operator("site",index=i).get_matrix()) for i in indices)
     op = operators.Operator(op_matrix)
     energies = np.linspace(-args.ewindow,args.ewindow,int(args.ewindow/delta*5))
     return dos.dos(h,delta=delta,nk=args.nk,energies=energies,

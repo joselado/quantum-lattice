@@ -30,7 +30,7 @@ ax = fig.add_subplot(111, projection='3d')
 fig.subplots_adjust(.1,.1,.9,.9)
 ax.set_aspect("auto")
 
-rs = np.genfromtxt(args.input) # get positions
+rs = np.genfromtxt(args.input,ndmin=2) # get positions, one row per site even for a one-site cell
 
 # scatter the central cell
 

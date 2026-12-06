@@ -64,7 +64,8 @@ no terminal.
   Note that the number of k-points is per direction, so $100$ is $10^4$
   points in two dimensions and $10^6$ in three.
 - **SCF not converged**: the mean-field loop stopped at its iteration limit,
-  and the results use its last iteration. This one stays until you close it,
+  or pyqula found a cause that more iterations cannot fix and the message
+  quotes it, and the results use its last iteration. This one stays until you close it,
   see [Self-consistent mean field](scf.md).
 
 ## When a plot does not open

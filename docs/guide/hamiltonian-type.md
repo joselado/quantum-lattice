@@ -96,7 +96,22 @@ means something.
   result they are offered for islands, for ribbons with a width, for films
   with some thickness and for multilayer graphene with more than one
   layer. They are not offered for the Chain and Bichain of the Ribbons
-  mode, a film one layer thick, a flat sheet or a 3D crystal.
+  mode, the Chain of the Hybrid ribbons mode, a film one layer thick, a
+  flat sheet or a 3D crystal.
+
+The density of states has one more rule, because its Mode decides which
+operators it can project on.
+
+- **Green**: the Green's function method exists only for ribbons and
+  sheets, so islands and 3D crystals do not offer it. It needs an operator
+  that does not depend on the momentum, so valley, Berry, valleyberry and
+  IPR are not offered with it.
+- **KPM**: the kernel polynomial method projects only on a projector, an
+  operator whose square is itself. So with KPM the operator menu offers
+  None, electron, hole, Bulk and Surface, and Bulk and Surface only for a
+  spinful or Nambu Hamiltonian.
+
+When we go back to ED, the operator we picked before comes back.
 
 A choice you made comes back selected as soon as it is offered again, for
 example after going to Spinless and back to Spinful.

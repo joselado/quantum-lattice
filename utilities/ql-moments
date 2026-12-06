@@ -55,7 +55,7 @@ BOND_RADIUS = 1./25. # of the nearest-neighbor distance (add_bonds: 0.1 absolute
 
 def read_data():
   """Reads the positions of the system"""
-  m = np.genfromtxt(args.input)
+  m = np.genfromtxt(args.input,ndmin=2) # one row per site even for a one-site cell
   if args.xwindow!="None":
       xw = float(args.xwindow) # x window
       m = m[np.abs(m[:,0])<xw,:]
