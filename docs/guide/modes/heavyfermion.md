@@ -14,14 +14,14 @@ The Geometry tab offers the conduction lattice and its supercell, periodic in 2D
 
 ![The Terms in the Hamiltonian tab of the heavy fermion mode](../img/heavyfermion/terms.png)
 
-*The Terms in the Hamiltonian tab, with the four fields of the Kondo lattice. The second formula next to the spinon field is the one of an exchange field, and it does not apply to this mode.*
+*The Terms in the Hamiltonian tab, with the four fields of the Kondo lattice and the formula of each.*
 
 The Terms in the Hamiltonian tab has four fields.
 
 - **Hoppings**: the hoppings of the conduction electrons, in units of the hopping t. A list separated by commas gives the first-neighbor, second-neighbor and further hoppings.
 - **Fermi energy**: a rigid shift of the conduction band only, upward for a positive value. The localized band stays at the Fermi level, so this field moves the crossing of the two bands in k-space.
-- **Kondo hybridization**: the amplitude $\gamma$ that couples each conduction electron to its localized partner, $\sum_{\alpha s}\gamma\, c^\dagger_{\alpha s} f_{\alpha s} + \text{h.c.}$. With $\gamma = 0$ the localized band is exactly flat at zero energy and does not see the conduction electrons.
-- **Spinon Kondo dispersion**: a first-neighbor hopping $\mathcal J$ between the localized fermions, $\sum \mathcal J f^\dagger_{\alpha s} f_{\beta s}$. It gives the localized band a small width, as an exchange between neighboring moments does in the mean-field picture.
+- **Kondo hybridization**: the amplitude $\gamma$ that couples each conduction electron to its localized partner, $\sum_{\alpha s}\gamma\, c^\dagger_{\alpha s} f_{\alpha s} + \text{h.c.}$. It is diagonal in spin, the mean-field form of the Kondo coupling $J_K$, and not a spin exchange $J_K\,\mathbf S\cdot\mathbf s$. With $\gamma = 0$ the localized band is exactly flat at zero energy and does not see the conduction electrons.
+- **Spinon Kondo dispersion**: a first-neighbor hopping $\mathcal J$ between the localized fermions, $\sum \mathcal J f^\dagger_{\alpha s} f_{\beta s}$. It is diagonal in spin and gives the localized band a dispersion, of width $8\mathcal J$ on the square lattice. It is a single-particle hopping and not a spin exchange, so it does not order the moments by itself.
 
 The formula of each term is in the [term reference](../reference/terms.md). The page has no selector for spinless, spinful or Nambu and no mean-field tab, see [Spinless, spinful and Nambu](../hamiltonian-type.md) and [Self-consistent mean field](../scf.md) for what these are in the other modes.
 

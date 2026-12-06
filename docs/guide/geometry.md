@@ -37,10 +37,8 @@ The lattice also decides which terms exist. Haldane, Kane-Mele and their
 imbalance and the antiferromagnetic term need a lattice with sublattices.
 Changing the lattice shows and hides these fields at once, see
 [Spinless, spinful and Nambu](hamiltonian-type.md) for the full rules.
-Note that in Islands, Sheets, Huge islands and the two single-impurity
-modes a Haldane, anti-Haldane, Kane-Mele or anti-Kane-Mele value typed on a
-honeycomb lattice stays in its hidden field and still enters the calculation
-on Kagome or Lieb, so set it to zero before you change the lattice.
+A hidden field keeps its value, but the term is off, so a Haldane value
+typed on a honeycomb lattice is ignored after a switch to Kagome or Lieb.
 
 ## Modifying the geometry
 

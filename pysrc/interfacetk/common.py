@@ -42,6 +42,26 @@ OPERATOR_LIST = ["None","Sx","Sy","Sz","valley","sublattice","Berry",
     "xposition","yposition","zposition"]
 
 
+def orbital_index(h,site,down=False):
+    """The orbital of the electron of the given spin on `site`. pyqula
+    orders the basis site by site, with 2 orbitals per site when spinful
+    and 4 in Nambu (electron up, electron down, then the holes), so it is
+    site, 2*site+s or 4*site+s. 0d's time evolution multiplied the spinful
+    index by 4 for Nambu, which started the wavepacket on another site."""
+    s = 1 if (down and h.has_spin) else 0
+    if h.has_eh: return 4*site + s
+    if h.has_spin: return 2*site + s
+    return site
+
+
+# The parameters the 2d and multilayer graphene sweeps can change, one per
+# term field their sweep_parameter() writes. Set at runtime rather than in
+# Designer, whose lists had Jx twice and no Jz or Rashba;
+# latticeterms.ITEM_RULES drops the item of a hidden term.
+SWEEP_PARAMETERS = ["Sublattice imbalance","Jx","Jy","Jz","Rashba","Haldane",
+    "Kane-Mele","Antiferromagnetism","Fermi","s-wave pairing","Anti-Haldane"]
+
+
 SPIN_OPERATORS = ("Sx","Sy","Sz")
 
 
@@ -115,15 +135,41 @@ def require_spinful(h,what):
             "is spinless. Choose Spinful or Nambu as the Hamiltonian type.")
 
 
-def show_exchange(h,window):
-    """Show the exchange field"""
+def write_moments(h,nrep=5,nk=None):
+    """Write MAGNETISM.OUT (x, y, z, mx, my, mz per site, nrep replicas) with
+    the magnetic moment <sigma> of each site, the expectation value of the
+    Pauli matrices over the occupied states (pyqula's get_magnetization(),
+    mode "vev"): a fully polarized electron gives 1. h.write_magnetization()
+    wrote the magnetic term of the Hamiltonian instead, the coefficient of
+    sigma on each site: in energy units, and after a mean-field loop
+    -(U/2)<sigma>, opposite to the moment. The k-mesh is the one an SCF
+    Hamiltonian remembers, else nk (the page's SCF k-mesh field): pyqula's
+    own default of 30 per direction took 27000 k-points in 3d, and a metal
+    needs a finer mesh than an insulator either way."""
+    kwargs = {}
+    if getattr(h,"nk",None) is None and nk: kwargs["nk"] = int(nk)
+    m = np.array(h.get_magnetization(**kwargs)) # (nsites,3)
+    g = h.geometry
+    for i,name in enumerate(["MX.OUT","MY.OUT","MZ.OUT"]):
+        g.write_profile(m[:,i],name=name,normal_order=True,nrep=nrep)
+    x,y,z,mx = np.genfromtxt("MX.OUT",ndmin=2).T[0:4]
+    my = np.genfromtxt("MY.OUT",ndmin=2).T[3]
+    mz = np.genfromtxt("MZ.OUT",ndmin=2).T[3]
+    np.savetxt("MAGNETISM.OUT",np.array([x,y,z,mx,my,mz]).T)
+
+
+def show_exchange(h,window,field=False):
+    """Show the magnetic moment of every site, or with field=True the
+    exchange field written in the Hamiltonian (Spin spirals' spin texture,
+    which shows the spiral the user imposed)"""
     require_spinful(h,"The magnetization")
-    # default=5 matches hamiltonians.write_magnetization()'s own default
-    # (htk/write.py) - modes with no magnetization_nrep field of their own
-    # (2dslab/hybridfilm/hybridribbon/multilayergraphene) must fall back to
-    # the same value h.write_magnetization() with no args would use
+    # modes with no magnetization_nrep field of their own
+    # (2dslab/hybridfilm/hybridribbon/multilayergraphene) use 5 replicas,
+    # the default h.write_magnetization() had
     nrep = max([int(window.get("magnetization_nrep",default=5)),1]) # replicas
-    h.write_magnetization(nrep=nrep) # write the magnetism
+    if field: h.write_magnetization(nrep=nrep) # the field in H
+    else: # the magnetic moments, on the SCF tab's k-mesh unless h has its own
+        write_moments(h,nrep=nrep,nk=window.get("nk_scf",default=0))
     if window.getbox("magnetization_plot_mode")=="2D":
         execute_script("ql-magnetism2d")
     else: # 3D mode
@@ -350,7 +396,7 @@ def get_chern(h,window):
     opname = window.getbox("topology_operator")
     op = get_operator(h,opname,projector=True) # get operator
     h.get_chern(nk=nk,operator=op)
-    execute_script("ql-chern BERRY_CURVATURE.OUT")
+    execute_script("ql-chern BERRY_CURVATURE.OUT %s" % (opname or "None"))
 
 def get_fermi_surface(h,window):
     check_parallel(window) # check if use parallelization
@@ -762,10 +808,8 @@ def build_embedding_hamiltonian(g,window):
     h.add_rashba(get("rashba"))  # Rashba field
     latticeterms.add_staggered_term(h,"mAF",get("mAF"),lattice)  # AF order
     h.shift_fermi(get("fermi")) # shift fermi energy
-    h.add_kane_mele(get("kanemele")) # intrinsic SOC
-    h.add_haldane(get("haldane")) # intrinsic SOC
-    h.add_antihaldane(get("antihaldane"))
-    h.add_anti_kane_mele(get("antikanemele"))
+    for term in ("kanemele","haldane","antihaldane","antikanemele"): # honeycomb-only
+        latticeterms.add_lattice_term(h,term,get(term),lattice)
     if get("swave")!=0.: h.add_swave(get("swave"))
     p = window.get_array("pwave")
     if np.sum(np.abs(p))>0.0:
@@ -927,7 +971,7 @@ def wire_standard_signals(qtwrap,pickup_hamiltonian,extra=None):
     return signals
 
 
-def finalize_page(qtwrap,window,signals,inipath,robust=True):
+def finalize_page(qtwrap,window,signals,inipath,robust=True,formula_aliases=None):
     """Standard <mode>.py footer, called once signals is fully built:
     create this page's own scratch folder, wire the shared Save/Load
     Results buttons (every mode calls save_state/load_state identically -
@@ -940,7 +984,10 @@ def finalize_page(qtwrap,window,signals,inipath,robust=True):
     capture it themselves with os.getcwd() *before* calling this (the
     create_folder() below chdirs away from it), since a few modes also
     display it directly (e.g. impurity_embedding's info_tab) and so
-    already keep their own copy rather than reading it back out of here."""
+    already keep their own copy rather than reading it back out of here.
+
+    `formula_aliases` ({field name: term}) is for a page whose field carries
+    a shared term name but means another term, see set_formulas()."""
     folder = create_folder()
     window.scratch_dir = folder # so qtwrap.connect_clicks() can restore this page's cwd before each handler runs
     tmppath = os.getcwd() # get the initial directory
@@ -949,7 +996,7 @@ def finalize_page(qtwrap,window,signals,inipath,robust=True):
         signals.setdefault("save_results",lambda: save_state(inipath,tmppath,window))
     if hasattr(window,"load_results"):
         signals.setdefault("load_results",lambda: load_state(inipath,tmppath,window))
-    set_formulas(qtwrap) # Hamiltonian-term formula images + tooltips
+    set_formulas(qtwrap,aliases=formula_aliases) # Hamiltonian-term formula images + tooltips
     window.connect_clicks(signals,robust=robust)
     set_button_tooltips(qtwrap) # hover tooltips on the calculation buttons
     set_calculation_formulas(qtwrap) # formula images on the calculation buttons
@@ -1040,12 +1087,12 @@ def generate_hamiltonian(window,g=None):
         h.add_exchange(get_array("exchange")) # Zeeman fields
         h.add_rashba(get("rashba"))  # Rashba field
         latticeterms.add_staggered_term(h,"mAF",get("mAF"),window.getbox("lattice"))  # AF order
-        h.add_kane_mele(get("kanemele")) # intrinsic SOC
-        h.add_anti_kane_mele(get("antikanemele"))
+        latticeterms.add_lattice_term(h,"kanemele",get("kanemele"),window.getbox("lattice")) # intrinsic SOC
+        latticeterms.add_lattice_term(h,"antikanemele",get("antikanemele"),window.getbox("lattice"))
     latticeterms.add_staggered_term(h,"mAB",get("mAB"),window.getbox("lattice"))  # sublattice imbalance
     h.shift_fermi(get("fermi")) # shift fermi energy
-    h.add_haldane(get("haldane")) # intrinsic SOC
-    h.add_antihaldane(get("antihaldane"))
+    latticeterms.add_lattice_term(h,"haldane",get("haldane"),window.getbox("lattice")) # intrinsic SOC
+    latticeterms.add_lattice_term(h,"antihaldane",get("antihaldane"),window.getbox("lattice"))
     if hamiltoniantype.wants_nambu(window):
         h.setup_nambu_spinor() # establish the BdG structure even if
                                 # swave/pwave are both left at zero
@@ -1204,8 +1251,13 @@ def _ensure_alignment_spacer(qtwrap, field_name):
     spacer.setVisible(not field.isHidden())
 
 
-def set_formulas(qtwrap):
-    """Set all the formulas and their physics tooltips in the interface"""
+def set_formulas(qtwrap,aliases=None):
+    """Set all the formulas and their physics tooltips in the interface.
+    `aliases` ({field name: term}) names a field whose name is a shared term
+    but that means another one on this page: it gets that term's tooltip,
+    and no formula image of the term its name suggests (heavyfermion's
+    "exchange" field is the hopping of the localized band, "kexchange")."""
+    aliases = aliases or {}
     terms = ["hopping","fermi","exchange","haldane","kanemele"]
     terms += ["antihaldane","antikanemele","mAB","mAF","swave","pwave"]
     terms += ["rashba","kondo","kexchange"]
@@ -1218,7 +1270,13 @@ def set_formulas(qtwrap):
     meanfield_terms = ["U","V1","V2","J1","J2","J3"]
     form = qtwrap.form
     for name in ALIGNMENT_ONLY_FIELDS: _ensure_alignment_spacer(qtwrap,name)
+    for field,t in aliases.items(): # the field takes its real term's tooltip
+        tip = TERM_TOOLTIPS.get(t)
+        if tip is not None: qtwrap.set_tooltip(field,tip)
+        widget = termhighlight.find_term_field(qtwrap.form,field)
+        if widget is not None: termhighlight.wire_highlight(widget) # as any term
     for t in terms + meanfield_terms:
+        if t in aliases: continue # that field means another term here
         scale = FORMULA_SCALE_MEANFIELD if t in meanfield_terms else FORMULA_SCALE_SINGLE_PARTICLE
         if t not in meanfield_terms: _ensure_formula_image(qtwrap,t) # meanfield
              # images are placed by scfterms.build() itself (images=True)

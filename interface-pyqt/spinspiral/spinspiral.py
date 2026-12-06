@@ -443,9 +443,12 @@ def show_spiral_ldos():
 
 
 def show_magnetism():
-    """Show the spin texture of the system"""
+    """Show the spin texture of the system: the exchange field of the
+    spiral the user imposed, S_i times the coupling, as the button says,
+    rather than the moment of the electrons, which points along -S_i for a
+    positive coupling"""
     h = pickup_hamiltonian() # get the Hamiltonian
-    common.show_exchange(h,qtwrap)
+    common.show_exchange(h,qtwrap,field=True)
 
 
 def show_structure():
@@ -478,6 +481,16 @@ signals = common.wire_standard_signals(qtwrap,pickup_hamiltonian,extra={
 
 inipath = os.getcwd() # get the initial directory, before common.finalize_page()'s create_folder() chdirs away
 common.finalize_page(qtwrap,window,signals,inipath,robust=False)
+# "Show spin texture" plots the exchange field of the imposed spiral (see
+# show_magnetism()), not the moment the shared show_magnetism formula and
+# tooltip describe: give the button its own
+SPIN_TEXTURE_TIP = ("Plot the spin texture you imposed: on each site the "
+    "exchange field J S_i of the spiral, in units of the hopping, as arrows. "
+    "For a positive coupling the electron moment points along -S_i.")
+qtwrap.set_logo("show_magnetism_formula","calc_spin_texture.png",
+                scale=common.FORMULA_SCALE_CALC)
+qtwrap.set_tooltip("show_magnetism",SPIN_TEXTURE_TIP)
+qtwrap.set_tooltip("show_magnetism_formula",SPIN_TEXTURE_TIP)
 
 if __name__ == "__main__":
     window.run() # show this page as its own standalone window and block

@@ -593,6 +593,17 @@ modes call into):
   sublattice family). `hybridfilm`/`hybridribbon`
   pass a per-part interpolator (always callable, so never "zero"), and
   keep their `if check("mAB"):` guard in front of the call.
+  **Likewise never call `h.add_haldane()`, `add_antihaldane()`,
+  `add_kane_mele()` or `add_anti_kane_mele()` directly** — use
+  `latticeterms.add_lattice_term(h, name, value, lattice_name)`. Hiding a
+  field does not clear it, so a value typed on Honeycomb stays in its field
+  after a switch to Kagome or Lieb, and pyqula's Haldane-type terms do act
+  there (max |dH| 0.12 to 0.16 for 0.1): calling the method directly applied
+  a term the user could no longer see and the code tab left out. The helper
+  skips a zero value and a hidden field. Not routed through it on purpose:
+  `multilayergraphene` and `tbg` (always honeycomb), and `spinspiral`, whose
+  `kanemele` field is a generic intrinsic SOC on any lattice
+  (`restrict_widgets=False`).
 - **`termhighlight.py`** — not a widget-building module like the three
   above, but the same "one shared helper called from `common.py`,
   `scfterms.py` and `hybridparts.py`" shape: `wire_highlight(field)` bolds
@@ -683,7 +694,9 @@ checklist form.)
    If pyqula's method for it raises on some geometries (as
    `add_sublattice_imbalance`/`add_antiferromagnetism` do), add it to
    `latticeterms._STAGGERED_TERMS` and build it through
-   `add_staggered_term()` rather than calling the method directly.
+   `add_staggered_term()` rather than calling the method directly; a
+   honeycomb-only term goes through `add_lattice_term()`
+   (`_LATTICE_TERM_METHODS`).
 5. Wire the field into whatever builds the Hamiltonian in `<mode>.py`.
 6. Run `tools/smoke_test.py` (catches wiring/import mistakes, not physics
    correctness) and manually exercise the field in the running app.
@@ -1559,6 +1572,34 @@ not already done for that mode), then `_cell.read_cell()`/`cell_edges()`
 in the script — rather than reading `LATTICE.OUT` directly, which (after
 `g.write()` on the *supercell*) holds the enlarged, not primitive,
 vectors.
+
+### What Show magnetism plots
+
+`common.show_exchange()` writes `MAGNETISM.OUT` through
+`common.write_moments()`: the moment <sigma> of each site, pyqula's
+`h.get_magnetization()` (mode "vev"), on the k-mesh an SCF Hamiltonian
+remembers (`h.nk`), else on the page's SCF k-mesh field `nk_scf` (every page
+with the button has it): pyqula's own default of 30 per direction took
+27000 k-points in 3d. It used to call `h.write_magnetization()`,
+which reads the magnetic term of the Hamiltonian (`extract("mx")`, ...):
+in energy units, equal to an applied Zeeman field however the electrons
+respond, and after a mean-field loop -(U/2)<sigma>, opposite to the moment.
+`show_exchange(..., field=True)` keeps that field, for Spin spirals' "Show
+spin texture", which shows the spiral the user imposed; that page then
+overrides the button's shared formula (`calc_spin_texture.png`) and
+tooltip after `finalize_page()`. 3d's own
+`show_magnetism()` calls `write_moments()` too.
+
+### Formula aliases
+
+`common.finalize_page(..., formula_aliases={field: term})` (passed on to
+`set_formulas(aliases=...)`) is for a field whose name is a shared term but
+that means another term on that page: the field takes the real term's
+tooltip and its nonzero highlight, and gets no formula image of the term
+its name suggests.
+heavyfermion's `exchange` field is pyqula's `H2HFH(J=...)`, the hopping of
+the localized band, so it passes `{"exchange": "kexchange"}`; without it,
+set_formulas() put the Zeeman formula and tooltip next to it.
 
 ### Sizing a 3D view's lattice against its arrows
 

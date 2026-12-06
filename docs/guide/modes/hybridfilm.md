@@ -96,12 +96,12 @@ and [Running a calculation](../running.md) explains what happens on a click.
   the k-points, and the smearing follows from them.
 - Site DOS: click a site, or draw a lasso around several, to get the
   density of states there.
-- Magnetism: the onsite exchange field of each site, read from the
-  Hamiltonian, the applied field plus the mean-field one. It needs a spinful
-  or Nambu Hamiltonian. Note that this is not the magnetic moment: it is in
-  units of the hopping, the electron spin polarization points opposite to it,
-  and after a solution with a Hubbard $U$ its length is $U/2$ times the
-  moment. The mean-field loop itself is started with Solve SCF in the
+- Magnetism: the magnetic moment of each site,
+  $\mathbf m(\mathbf r)=\sum_n\langle\Psi_n\rvert\boldsymbol{\sigma}_{\mathbf r}\lvert\Psi_n\rangle$
+  summed over the occupied states, so a fully polarized electron gives 1.
+  After a mean-field solution it is the moment of the self-consistent state,
+  and with only an applied exchange field it is the spin polarization this
+  field induces. It needs a spinful or Nambu Hamiltonian. The mean-field loop itself is started with Solve SCF in the
   Many-body interactions tab, see [Self-consistent mean field](../scf.md).
 
 ## A band offset between two halves
@@ -173,8 +173,9 @@ increase Number of k-points before you lower Smearing.
 - Number of k-points of the Topology 2D tab is the total size of the mesh,
   so 400 means a 20 by 20 mesh. The $\mathbb{Z}_2$ invariant needs a gap at
   the Fermi energy, and the Chern number is only quantized when the film is
-  gapped, and without an operator. Note that the title of the Chern plot
-  rounds the number to one decimal and then drops the decimal, so a value of
-  $0.94$ from a coarse mesh or an operator sector is shown as $0$.
+  gapped, and without an operator. The title of the Chern plot gives the
+  value with three decimals, so a value such as $0.94$ from a coarse mesh
+  shows as it is. With an operator the title reads "Sz-weighted Berry flux"
+  or "Valley-weighted Berry flux", since that integral is not quantized.
 - The structure plot colors the lower and the upper half, not the parts,
   so with more than two parts it does not show where each part starts.

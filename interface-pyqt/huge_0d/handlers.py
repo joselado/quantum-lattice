@@ -48,8 +48,7 @@ def initialize(qtwrap):
   latticeterms.add_staggered_term(h,"mAB",get("mAB"),qtwrap.getbox("lattice"))  # sublattice imbalance
   h.add_peierls(get("peierls")) # add magnetic field
   h.add_crystal_field(get("crystalfield")) # add magnetic field
-  if get("haldane")!=0.0:
-    h.add_haldane(get("haldane")) # add Haldane coupling
+  latticeterms.add_lattice_term(h,"haldane",get("haldane"),qtwrap.getbox("lattice")) # add Haldane coupling
   if get("edge_potential")!=0.0: # if there is edge potential
     edgesites = islandbuild.edge_atoms(h.geometry) # get the edge atoms
     h.shift_fermi(get("edge_potential")*edgesites) # add onsites
@@ -58,26 +57,39 @@ def initialize(qtwrap):
   h.save() # save the Hamiltonian
 
 
+def kpm_scale(h):
+  """The energy the Hamiltonian is divided by before the Chebyshev (KPM)
+  expansion, which needs every eigenvalue inside [-1,1]. The Gershgorin
+  bound, the largest row sum of |H_ij|, is never below the largest
+  eigenvalue in modulus, so 1.1 times it always fits the spectrum. A fixed
+  6 did not: a triangular island reaches 5.8, and with a crystal field or
+  an onsite energy of 1 it went past 6 and the DOS diverged with no
+  warning. For a honeycomb island it is about 3.3, so the same number of
+  polynomials also resolves the energy twice as finely."""
+  bound = float(abs(h.intra).sum(axis=1).max())
+  return 1.1*max(bound,1e-6)
+
+
 def show_ldos(qtwrap):
   get,modify = qtwrap.get,qtwrap.modify
   h = load_hamiltonian() # get the hmiltonian
   points = int(get("LDOS_polynomials")) # number of polynomials
-  x = np.linspace(-.9,.9,int(get("num_ene_ldos"))) # energies
-  h.intra = h.intra/6.0 # normalize
+  scale = kpm_scale(h)
+  h.intra = h.intra/scale # normalize
   # make the update of the atoms number if SELECTED_ATOMS file exist
   if os.path.isfile("SELECTED_ATOMS.INFO"):
     ind_atoms = open("SELECTED_ATOMS.INFO").read().replace("\n",", ")
     modify("LDOS_num_atom",ind_atoms)
   # now continue in the usual way
   atoms = get_numbers(qtwrap,"LDOS_num_atom")
-  ecut = get("energy_cutoff_local_dos")/6.
+  ecut = min(abs(get("energy_cutoff_local_dos"))/scale,0.98) # inside [-1,1]
   os.system("rm LDOS_*") # remove
   for iatom in atoms: # loop over atoms
     if h.has_spin: iatom = iatom*2 # if spinful
     x = np.linspace(-ecut,ecut,int(get("num_ene_ldos")),endpoint=True) # energies
     mus = kpm.get_moments_ij(h.intra,n=points,i=iatom,j=iatom) # calculate moments
     y = kpm.generate_profile(mus,x) # calculate DOS
-    x,y = x*6.,y/6. # renormalize
+    x,y = x*scale,y/scale # renormalize
     y = dos.convolve(x,y,delta=get("smearing_local_dos")) # add broadening
     dos.write_dos(x,y) # write dos in file
     fname = "LDOS_"+str(iatom)+".OUT" # name of the file
@@ -99,13 +111,14 @@ def show_dos(qtwrap):
   get = qtwrap.get
   h = load_hamiltonian() # get the hmiltonian
   points = int(get("DOS_polynomials")) # number of polynomials
-  x = np.linspace(-.9,.9,int(get("num_ene_dos"))) # energies
-  h.intra = h.intra/6.0 # normalize
+  scale = kpm_scale(h)
+  x = np.linspace(-1/1.1,1/1.1,int(get("num_ene_dos"))) # the whole bound
+  h.intra = h.intra/scale # normalize
   ntries = int(get("DOS_iterations"))
   t0 = time.perf_counter() # initial time
   mus = kpm.random_trace(h.intra,n=points,ntries=ntries) # calculate moments
   y = kpm.generate_profile(mus,x) # calculate DOS
-  x,y = x*6.,y/6. # renormalize
+  x,y = x*scale,y/scale # renormalize
   y = dos.convolve(x,y,delta=get("smearing_dos")) # add broadening
   dos.write_dos(x,y) # write dos in file
   execute_script("ql-dos")
@@ -227,20 +240,19 @@ def show_path_dos(qtwrap):
   calculate_path_dos(qtwrap) # calculate the path
   h = load_hamiltonian() # get the hmiltonian
   pols = int(get("pols_path")) # number of polynomials
-  h.intra = h.intra/6.0 # normalize
+  scale = kpm_scale(h)
+  h.intra = h.intra/scale # normalize
   atoms = np.genfromtxt("PATH.OUT").transpose()[0] # indexes
   atoms = [int(a) for a in atoms] # indexes of the atoms
   os.system("rm LDOS_*") # clean all the data
-  ecut = np.abs(get("ecut_path")) # maximum energy in path
-  if ecut>5.5: ecut = 5.9
-  ecut /= 6.0 # to interval 0,1
+  ecut = min(np.abs(get("ecut_path"))/scale,0.98) # maximum energy, inside [-1,1]
   for iatom in atoms: # loop over atoms
     print("Calculating DOS in ",iatom)
     if h.has_spin: iatom = iatom*2 # if spinful
     mus = kpm.get_moments_ij(h.intra,n=pols,i=iatom,j=iatom) # calculate moments
     x = np.linspace(-ecut,ecut,int(get("num_ene_path"))) # energies
     y = kpm.generate_profile(mus,x) # calculate DOS
-    xout,yout = x*6.,y/6. #renormalize
+    xout,yout = x*scale,y/scale #renormalize
     yout = dos.convolve(xout,yout,delta=get("smearing_path_dos")) # add broadening
     dos.write_dos(xout,yout) # write dos in file
     fname = "LDOS_"+str(iatom)+".OUT" # name of the file

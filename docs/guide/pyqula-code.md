@@ -21,10 +21,8 @@ Then it creates the Hamiltonian with the hoppings and the Hamiltonian type,
 and adds the single-particle terms. Only the terms set away from zero
 appear, so the script lists what is active and nothing else. A term hidden by the lattice
 or by the Hamiltonian type is left out too, even if its field still holds a
-value. Note that the buttons do not always do the same: a Haldane,
-anti-Haldane, Kane-Mele or anti-Kane-Mele value left in a field hidden by the
-lattice still enters the calculation on Kagome or Lieb, so there the script
-and the window disagree. The rules are in [Spinless, spinful and Nambu](hamiltonian-type.md). If the
+value. The buttons do the same, so the script and the window always agree
+on which terms are active. The rules are in [Spinless, spinful and Nambu](hamiltonian-type.md). If the
 mean-field switch is on, the script ends with the self-consistent solve. It
 uses the same interactions, initial guess, filling and convergence settings
 as the **Solve SCF** button.

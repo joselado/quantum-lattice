@@ -93,13 +93,13 @@ def initialize():
     h.add_zeeman(qtwrap.get_array("exchange")) # Zeeman field
     h.add_rashba(get("rashba"))  # Rashba field
     latticeterms.add_staggered_term(h,"mAF",get("mAF"),getbox("lattice"))  # AF order
-    h.add_kane_mele(get("kanemele")) # intrinsic SOC
-    h.add_anti_kane_mele(get("antikanemele"))
+    latticeterms.add_lattice_term(h,"kanemele",get("kanemele"),getbox("lattice")) # intrinsic SOC
+    latticeterms.add_lattice_term(h,"antikanemele",get("antikanemele"),getbox("lattice"))
   latticeterms.add_staggered_term(h,"mAB",get("mAB"),getbox("lattice"))  # sublattice imbalance
   h.add_crystal_field(qtwrap.get("crystalfield"))
   h.shift_fermi(get("fermi")) # shift fermi energy
-  h.add_haldane(get("haldane")) # intrinsic SOC
-  h.add_antihaldane(get("antihaldane"))
+  latticeterms.add_lattice_term(h,"haldane",get("haldane"),getbox("lattice")) # intrinsic SOC
+  latticeterms.add_lattice_term(h,"antihaldane",get("antihaldane"),getbox("lattice"))
 #  h.add_peierls(get("peierls")) # shift fermi energy
   if abs(get("inplaneb"))>0.0:
       h.add_inplane_bfield(b=get("inplaneb"),phi=get("inplaneb_phi"))

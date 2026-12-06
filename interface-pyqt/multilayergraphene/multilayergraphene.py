@@ -22,6 +22,7 @@ from interfacetk.qh_interface import * # import all the libraries needed
 from interfacetk import common 
 common.initialize(qtwrap) # initilizations
 qtwrap.set_combobox("dos_operator",common.OPERATOR_LIST)
+qtwrap.set_combobox("sweep_parameter",common.SWEEP_PARAMETERS) # see common.SWEEP_PARAMETERS
 
 from interfacetk import interfacetk
 modify_geometry = lambda x: interfacetk.modify_geometry(x,qtwrap)

@@ -110,11 +110,11 @@ def initialize():
     h.add_zeeman(hybridparts.part_array_interpolator(qtwrap.get_array,"exchange",nparts,2,region_of)) # Zeeman fields
     if check("rashba"): h.add_rashba(fint("rashba"))  # Rashba field
     if check("mAF"): latticeterms.add_staggered_term(h,"mAF",fint("mAF"),getbox("lattice"))  # AF order
-    if check("kanemele"):  h.add_kane_mele(fint("kanemele")) # intrinsic SOC
+    if check("kanemele"): latticeterms.add_lattice_term(h,"kanemele",fint("kanemele"),getbox("lattice")) # intrinsic SOC
   if check("mAB"): latticeterms.add_staggered_term(h,"mAB",fint("mAB"),getbox("lattice"))  # sublattice imbalance
   h.shift_fermi(fint("fermi")) # shift fermi energy
-  if check("haldane"):  h.add_haldane(fint("haldane")) # intrinsic SOC
-  if check("antihaldane"):  h.add_antihaldane(fint("antihaldane"))
+  if check("haldane"): latticeterms.add_lattice_term(h,"haldane",fint("haldane"),getbox("lattice")) # intrinsic SOC
+  if check("antihaldane"): latticeterms.add_lattice_term(h,"antihaldane",fint("antihaldane"),getbox("lattice"))
   if hamiltoniantype.wants_nambu(qtwrap):
       h.setup_nambu_spinor() # establish the BdG structure even if swave is left at zero
       if check("swave"):  h.add_swave(fint("swave"))

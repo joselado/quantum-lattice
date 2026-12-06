@@ -47,11 +47,13 @@ spin, and the s-wave pairing appears only for Nambu.
 
 Two terms are specific to stacks.
 
-- **Interlayer hopping**: the hopping between two sites of neighboring
-  layers that sit exactly on top of each other, the dimer sites, in units of
-  the in-plane hopping $t$. Sites that are not vertically aligned are not
-  coupled, so the model keeps only this one interlayer process, even if the
-  formula next to the field is written with a decay in distance. The default
+- **Interlayer hopping** $t_\perp$: the hopping between two sites of
+  neighboring layers that sit exactly on top of each other, the dimer sites,
+  in units of the in-plane hopping $t$. Its formula is
+  $t_\perp\sum c^\dagger_i c_j$ over the vertically stacked pairs $ij$,
+  meaning that $t_\perp$ is the dimer coupling $\gamma_1$ of a Bernal or
+  rhombohedral stack. Sites that are not vertically aligned are not coupled,
+  so there are no skew hoppings $\gamma_3$ and $\gamma_4$. The default
   is $0.3$. It sets the splitting between bonding and antibonding layer
   combinations, so it sets the energy scale of every stacking effect.
 - **Interlayer bias**: an onsite energy $V_b z$ proportional to the height $z$
@@ -93,13 +95,12 @@ The tabs of this mode are:
 - **SDOS**: the k-resolved density of states at the edge of the stack, made
   semi-infinite along one in-plane direction, so that edge states show up as
   lines inside the bulk gap.
-- **Magnetism**: the onsite exchange field of every site, read from the
-  Hamiltonian, the applied field plus the mean-field one. It needs a
-  Hamiltonian with spin, and it is nonzero with an exchange field or after a
-  magnetic mean-field solution. Note that this is not the magnetic moment: it
-  is in units of the hopping, the electron spin polarization points opposite
-  to it, and after a solution with a Hubbard $U$ its length is $U/2$ times the
-  moment.
+- **Magnetism**: the magnetic moment of every site,
+  $\mathbf m(\mathbf r)=\sum_n\langle\Psi_n\rvert\boldsymbol{\sigma}_{\mathbf r}\lvert\Psi_n\rangle$
+  summed over the occupied states, so a fully polarized electron gives 1. It
+  needs a Hamiltonian with spin. After a magnetic mean-field solution it is
+  the moment of the self-consistent state, and with only an applied exchange
+  field it is the spin polarization this field induces.
 - **Sweep**: repeats a calculation (gap, DOS, Chern number or eigenvalues)
   while one term changes over a range.
 - **Site DOS**: click a site to get its local density of states.
@@ -186,10 +187,9 @@ come from the k-mesh, and they go away with more k-points.
   Hamiltonian, since a spinless one has no spin to measure. The valley and
   sublattice operators are always offered, since every stacking is built
   from honeycomb layers.
-- The sweep offers the sublattice imbalance, the in-plane components Jx and
-  Jy of the exchange field, Haldane, Kane-Mele, the Fermi energy, s-wave
-  pairing and anti-Haldane, plus antiferromagnetism for a Hamiltonian with
-  spin. The out-of-plane component Jz and the Rashba coupling are not in the
-  list. A swept term that the Hamiltonian type does not include has no
-  effect, so for Kane-Mele or the exchange field choose Spinful, and for
-  s-wave pairing choose Nambu.
+- The sweep offers the sublattice imbalance, the three components Jx, Jy
+  and Jz of the exchange field, Rashba, Haldane, Kane-Mele, the
+  antiferromagnetism, the Fermi energy, s-wave pairing and anti-Haldane, as
+  in Sheets. A parameter appears only when its term field is shown, so the
+  exchange components, Rashba, Kane-Mele and the antiferromagnetism need
+  Spinful or Nambu, and s-wave pairing needs Nambu.

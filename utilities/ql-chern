@@ -18,6 +18,9 @@ fig.subplots_adjust(0.2,0.2)
 fig.set_facecolor(plotstyle.BACKGROUND)
 
 name = sys.argv[1]  # name of the file
+# the operator the Berry curvature was weighted with, if any: with one that
+# does not commute with H the integral is well defined but not quantized
+operator = sys.argv[2] if len(sys.argv)>2 else "None"
 
 m = py.genfromtxt(name).transpose()
 x = m[0]
@@ -26,7 +29,9 @@ z = m[2]
 
 # get dimensions assuming uniform grid
 
-chern = int(round(float(open("CHERN.OUT").read()),1))
+# the value as computed: int(round(C,1)) truncated 0.94 to 0, and hid an
+# unconverged k-mesh or a non-quantized operator-weighted integral
+chern = float(open("CHERN.OUT").read())
   
 ny = (y.max()-y.min())/abs(y[1]-y[0])
 ny = int(round(ny)) + 1
@@ -56,7 +61,10 @@ cbar = fig.colorbar(cax) # colorbar
 
 py.xlabel("$k_x$")
 py.ylabel("$k_y$")
-py.title("Chern number = "+str(chern))
+if operator=="None":
+    py.title("Chern number = %.3f" % chern)
+else:
+    py.title("%s-weighted Berry flux = %.3f" % (operator,chern))
 
 
 py.show()

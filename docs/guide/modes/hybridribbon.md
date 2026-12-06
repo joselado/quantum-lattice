@@ -91,12 +91,12 @@ described in [Calculation buttons](../reference/buttons.md), and
   the picture.
 - Site DOS: click a site, or draw a lasso around several, to get the density
   of states there.
-- Magnetism: the onsite exchange field of each site, read from the
-  Hamiltonian, the applied field plus the mean-field one. It needs a spinful
-  or Nambu Hamiltonian. Note that this is not the magnetic moment: it is in
-  units of the hopping, the electron spin polarization points opposite to it,
-  and after a solution with a Hubbard $U$ its length is $U/2$ times the
-  moment. The mean-field loop itself is started with Solve SCF in the
+- Magnetism: the magnetic moment of each site,
+  $\mathbf m(\mathbf r)=\sum_n\langle\Psi_n\rvert\boldsymbol{\sigma}_{\mathbf r}\lvert\Psi_n\rangle$
+  summed over the occupied states, so a fully polarized electron gives 1.
+  After a mean-field solution it is the moment of the self-consistent state,
+  and with only an applied exchange field it is the spin polarization this
+  field induces. It needs a spinful or Nambu Hamiltonian. The mean-field loop itself is started with Solve SCF in the
   Many-body interactions tab, see [Self-consistent mean field](../scf.md).
 
 ## A domain wall between two Chern insulators

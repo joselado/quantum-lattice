@@ -84,11 +84,11 @@ def initialize():
     h.add_zeeman(qtwrap.get_array("exchange")) # Zeeman field
     if check("rashba"): h.add_rashba(get("rashba"))  # Rashba field
     latticeterms.add_staggered_term(h,"mAF",get("mAF"),getbox("lattice"))  # AF order
-    if check("kanemele"):  h.add_kane_mele(get("kanemele")) # intrinsic SOC
+    latticeterms.add_lattice_term(h,"kanemele",get("kanemele"),getbox("lattice")) # intrinsic SOC
   latticeterms.add_staggered_term(h,"mAB",get("mAB"),getbox("lattice"))  # sublattice imbalance
   h.shift_fermi(get("fermi")) # shift fermi energy
-  if check("haldane"):  h.add_haldane(get("haldane")) # intrinsic SOC
-  if check("antihaldane"):  h.add_antihaldane(get("antihaldane"))
+  latticeterms.add_lattice_term(h,"haldane",get("haldane"),getbox("lattice")) # intrinsic SOC
+  latticeterms.add_lattice_term(h,"antihaldane",get("antihaldane"),getbox("lattice"))
   if hamiltoniantype.wants_nambu(qtwrap):
     h.setup_nambu_spinor() # establish the BdG structure even if swave is left at zero
     if check("swave"):  h.add_swave(get("swave"))
@@ -101,7 +101,8 @@ def show_magnetism():
   """Show the magnetism of the system"""
   h = pickup_hamiltonian() # get the Hamiltonian
   common.require_spinful(h,"The magnetization")
-  h.write_magnetization(nrep=int(get("magnetization_nrep")))
+  common.write_moments(h,nrep=max([int(get("magnetization_nrep")),1]),
+                       nk=get("nk_scf")) # the moments, on the SCF k-mesh
   execute_script("ql-quiver")
 
 

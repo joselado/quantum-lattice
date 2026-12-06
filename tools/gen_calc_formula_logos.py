@@ -53,7 +53,9 @@ FORMULAS = {
 "qpi": r"$\mathrm{QPI}(\mathbf{q},E) = \left|\,\mathcal{F}[\rho(\mathbf{r},E)](\mathbf{q})\,\right|$",
 "iets_q": r"$\mathrm{Im}\,\chi^{+-}(\mathbf{q},\omega)$",
 "iets_r": r"$\mathrm{Im}\,\chi^{+-}(\mathbf{r},\omega)$",
-"magnetism": r"$\langle \mathbf{S}(\mathbf{r})\rangle = \langle \Psi|\hat{\mathbf{S}}_{\mathbf{r}}|\Psi\rangle$",
+"magnetism": r"$\mathbf{m}(\mathbf{r}) = \sum_{n\,\mathrm{occ}} \langle \Psi_n|\boldsymbol{\sigma}_{\mathbf{r}}|\Psi_n\rangle$",
+# Spin spirals' "Show spin texture": the exchange field of the imposed spiral
+"spin_texture": r"$\mathbf{J}_i = J\,\hat{\mathbf{S}}_i$",
 "hofstadter": r"$t_{ij}\rightarrow t_{ij}\,e^{i\phi_{ij}},\ \ \phi = 2\pi\,\Phi/\Phi_0$",
 "time_evolution": r"$|\psi(t)\rangle = e^{-i\hat H t/\hbar}\,|\psi(0)\rangle$",
 }

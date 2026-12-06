@@ -34,6 +34,7 @@ qtwrap.set_combobox("bands_color",common.OPERATOR_LIST)
 qtwrap.set_combobox("fs_operator",common.OPERATOR_LIST)
 qtwrap.set_combobox("operator_kdos",common.OPERATOR_LIST)
 qtwrap.set_combobox("dos_operator",common.OPERATOR_LIST)
+qtwrap.set_combobox("sweep_parameter",common.SWEEP_PARAMETERS)
 
 
 LATTICES = {
@@ -200,13 +201,21 @@ def sweep_parameter():
     pname = getbox("sweep_parameter") # get the parameter
     ps = np.linspace(get("sweep_initial"),get("sweep_final"),
                int(get("sweep_steps"))) # parameters
+    def set_exchange(component,p):
+        """The exchange is one vector field "Jx, Jy, Jz": change one of its
+        components. Writing to Bx/By/Bz, fields this page does not have,
+        changed nothing, so every point of a Jx sweep was the same"""
+        J = list(np.real(qtwrap.get_array("exchange")))
+        J = (J+[0.,0.,0.])[0:3]
+        J[component] = p
+        qtwrap.modify("exchange",", ".join(str(x) for x in J))
     def modify(p): # function to change the parameter
         if pname=="Sublattice imbalance": qtwrap.modify("mAB",p)
         elif pname=="Antiferromagnetism": qtwrap.modify("mAF",p)
         elif pname=="Kane-Mele": qtwrap.modify("kanemele",p)
-        elif pname=="Jx": qtwrap.modify("Bx",p)
-        elif pname=="Jy": qtwrap.modify("By",p)
-        elif pname=="Jz": qtwrap.modify("Bz",p)
+        elif pname=="Jx": set_exchange(0,p)
+        elif pname=="Jy": set_exchange(1,p)
+        elif pname=="Jz": set_exchange(2,p)
         elif pname=="Rashba": qtwrap.modify("rashba",p)
         elif pname=="Haldane": qtwrap.modify("haldane",p)
         elif pname=="Anti-Haldane": qtwrap.modify("antihaldane",p)

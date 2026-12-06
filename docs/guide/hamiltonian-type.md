@@ -66,15 +66,11 @@ The lattice adds a second set of rules, see [Geometry](geometry.md).
 
 A term that is restricted both ways, such as Kane-Mele, is shown only when
 the lattice and the Hamiltonian type both allow it. A hidden term is left
-out of the [pyqula code](pyqula-code.md). A term hidden by the Hamiltonian
-type, and a hidden sublattice imbalance or antiferromagnetic term, is off, and
-a value it held before is ignored by every calculation. Note that this is not
-the case for Haldane, Anti-Haldane, Kane-Mele and Anti Kane-Mele. A value typed
-on a honeycomb lattice stays in its hidden field, and on Kagome and Lieb the
-Islands, Ribbons, Sheets, Huge islands and the two embedding modes still add
-it to the Hamiltonian. Set these fields to zero before switching away from
-honeycomb. When a term is shown again, its old value comes back and is active
-again.
+out of the [pyqula code](pyqula-code.md), and it is off in every calculation
+too, so a value it held before is ignored. This holds for every restricted
+term, for instance a Haldane value typed on a honeycomb lattice does nothing
+after a switch to Kagome or Lieb. When a term is shown again, its old value
+comes back and is active again.
 
 ## The operator and initial guess menus
 

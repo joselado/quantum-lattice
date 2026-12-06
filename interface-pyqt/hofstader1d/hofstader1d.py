@@ -74,9 +74,8 @@ def initialize():
   h.add_rashba(get("rashba"))  # Rashba field
   latticeterms.add_staggered_term(h,"mAF",get("mAF"),getbox("lattice"))  # AF order
   h.shift_fermi(get("fermi")) # shift fermi energy
-  h.add_kane_mele(get("kanemele")) # intrinsic SOC
-  h.add_haldane(get("haldane")) # intrinsic SOC
-  h.add_antihaldane(get("antihaldane")) 
+  for term in ("kanemele","haldane","antihaldane"): # honeycomb-only
+    latticeterms.add_lattice_term(h,term,get(term),getbox("lattice"))
 #  if abs(get("swave"))>0.0:  h.add_swave(get("swave")) 
 #  h.add_peierls(get("peierls")) # shift fermi energy
   h = h.reduce()

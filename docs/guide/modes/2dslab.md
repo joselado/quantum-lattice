@@ -72,10 +72,11 @@ what each one gives for a film.
   two-dimensional system.
 - SDOS: the momentum-resolved spectral function at the edge of a semi-infinite film, next to
   the bulk one.
-- Magnetism: the onsite exchange field of the Hamiltonian on each site as arrows. Note that
-  this is a field in units of $t$ and not the magnetic moment: after an SCF with an onsite $U$
-  it is $-(U/2)\langle\boldsymbol{\sigma}\rangle$, so every arrow points opposite to the
-  electron spin polarization.
+- Magnetism: the magnetic moment of each site as arrows,
+  $\mathbf m(\mathbf r)=\sum_n\langle\Psi_n\rvert\boldsymbol{\sigma}_{\mathbf r}\lvert\Psi_n\rangle$
+  summed over the occupied states, so a fully polarized electron gives 1. After an SCF it is
+  the moment of the self-consistent state, and with only an applied exchange field it is the
+  spin polarization this field induces.
 - Site DOS: click a site to get the density of states on that site.
 
 The film has an SCF with the onsite and neighbor interactions of

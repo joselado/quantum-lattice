@@ -89,12 +89,12 @@ The Eigen mode with 100 waves takes about 3 s and gives the same edges, with mor
 
 ## What to watch for
 
-- The KPM in this mode assumes that the whole spectrum lies within $\pm 6t$. A large crystal field, edge potential or sublattice imbalance can push levels beyond it, and the DOS is then wrong without any warning. On the Triangular lattice the band already reaches $6t$ at one of its edges, so there is no margin left and any extra term is a risk.
-- The KPM energy resolution is set by the number of polynomials, roughly the spectral range $12t$ divided by that number. A smearing smaller than this does not sharpen the curve.
+- The KPM needs the whole spectrum inside a known window. The way we do this is by dividing the Hamiltonian by a scale, 1.1 times a bound on its spectrum computed from the Hamiltonian itself, the largest row sum of $\lvert H_{ij}\rvert$. As a result any island, crystal field, edge potential or sublattice imbalance fits, and the Density of states plot covers the whole spectrum. An energy cutoff of the local DOS beyond this window is reduced to it.
+- The KPM energy resolution is set by the number of polynomials, roughly twice the scale divided by that number. For a honeycomb island the bound is about $3t$, so the scale is about $3.3t$, and 500 polynomials resolve roughly $0.013t$. A smearing smaller than this does not sharpen the curve.
 - The stochastic trace has an error that goes down as one over the square root of the number of iterations, and it is smaller for a larger island.
 - The memory of the Full DOS map grows as the square of the number of sites, about 250 MB for 4000 sites and 1.6 GB for 10000. Use Eigen for anything larger.
 - A movie of 100 energies costs 100 single shots, so reduce the number of energies first.
-- Haldane only appears for Honeycomb, and sublattice imbalance for Honeycomb and Lieb. A hidden sublattice imbalance is off. Note that a Haldane value typed on Honeycomb stays in its field when the field is hidden, and on Lieb and Kagome the calculations still add it to the Hamiltonian. Set it to zero before switching away from Honeycomb.
+- Haldane only appears for Honeycomb, and sublattice imbalance for Honeycomb and Lieb. A hidden term is off, so a sublattice imbalance or a Haldane value typed on Honeycomb is ignored on the other lattices.
 - The edge potential acts on the sites with fewer than three neighbors, and this is the true edge only on Honeycomb, where a bulk site has three. On Lieb it also takes every bulk site with two neighbors, so the potential acts on two thirds of the sites of the flake. On Square, Triangular and Kagome it takes the corners and only part of the edge. Check with Show edge atoms before using it on these lattices.
 - Any change of a field rebuilds the Hamiltonian at the next calculation, and this clears the sites picked with Select atoms and Select path. Pick them again after the change, since site indices belong to one island.
 

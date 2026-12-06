@@ -114,7 +114,11 @@ signals = common.wire_standard_signals(qtwrap,pickup_hamiltonian,extra={
   "select_atoms_removal": select_atoms_removal,
 })
 
-common.finalize_page(qtwrap,window,signals,inipath,robust=False)
+# the "exchange" field is the hopping J of the localized band (pyqula's
+# H2HFH(J=...)), not a Zeeman field: it takes the kexchange formula, which
+# Designer already placed next to it, and the kexchange tooltip
+common.finalize_page(qtwrap,window,signals,inipath,robust=False,
+                     formula_aliases={"exchange":"kexchange"})
 
 if __name__ == "__main__":
     window.run() # show this page as its own standalone window and block

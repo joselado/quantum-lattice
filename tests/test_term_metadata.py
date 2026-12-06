@@ -29,7 +29,7 @@ def _formula_terms():
     the function body, not module-level constants, so this can't just
     import them."""
     src = open(COMMON_PY).read()
-    m = re.search(r"def set_formulas\(qtwrap\):.*?\n\n\n", src, re.S)
+    m = re.search(r"def set_formulas\(qtwrap[^)]*\):.*?\n\n\n", src, re.S)
     assert m, "set_formulas() not found in common.py - has it moved/been renamed?"
     body = m.group(0)
     terms, meanfield_terms = [], []

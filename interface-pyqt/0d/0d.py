@@ -70,11 +70,8 @@ def show_time_evolution():
   except: i = 0
   if i=="": i=0
   else: i = int(i)
-  if h.has_spin: 
-      i = i*2
-      if qtwrap.getbox("channel_time_evolution")=="Down": i += 1
-#  print(i) ; return
-  if h.has_eh: i = i*4
+  down = qtwrap.getbox("channel_time_evolution")=="Down"
+  i = common.orbital_index(h,i,down) # the electron orbital of the picked site
   tmax = qtwrap.get("tmax_time_evolution") # maximum time
   timeevolution.evolve_local_state(h,i=i,ts=np.linspace(0.,tmax,100),
         mode="green")
@@ -111,12 +108,12 @@ def initialize():
         h.add_zeeman(qtwrap.get_array("exchange"))
         h.add_rashba(get("rashba"))  # Rashba field
         latticeterms.add_staggered_term(h,"mAF",get("mAF"),getbox("lattice"))  # AF order
-        h.add_kane_mele(get("kanemele")) # intrinsic SOC
+        latticeterms.add_lattice_term(h,"kanemele",get("kanemele"),getbox("lattice")) # intrinsic SOC
     latticeterms.add_staggered_term(h,"mAB",get("mAB"),getbox("lattice"))  # sublattice imbalance
     h.add_crystal_field(qtwrap.get("crystalfield")) # add magnetic field
     h.shift_fermi(get("fermi")) # shift fermi energy
-    h.add_haldane(get("haldane")) # intrinsic SOC
-    h.add_antihaldane(get("antihaldane"))
+    latticeterms.add_lattice_term(h,"haldane",get("haldane"),getbox("lattice")) # intrinsic SOC
+    latticeterms.add_lattice_term(h,"antihaldane",get("antihaldane"),getbox("lattice"))
     h.add_peierls(get("peierls")) # magnetic field
     common.add_strain(h,qtwrap) # add strain
     if hamiltoniantype.wants_nambu(qtwrap):

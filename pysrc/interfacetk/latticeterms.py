@@ -225,6 +225,13 @@ ITEM_RULES = {
     "antihaldane": _follows("antihaldane"),
     "antiferro": _follows("mAF"),
     "imbalance": _follows("mAB"),
+    # the parameter sweep menus, named by their term's label
+    "jx": _follows("exchange"),
+    "jy": _follows("exchange"),
+    "jz": _follows("exchange"),
+    "kane-mele": _follows("kanemele"),
+    "anti-haldane": _follows("antihaldane"),
+    "s-wave pairing": _follows("swave"),
 }
 
 
@@ -606,3 +613,26 @@ def add_staggered_term(h, name, value, lattice_name=None):
                          "to 0, or choose a lattice with two sublattices, such "
                          "as a honeycomb one." % (label, needs, where, have))
     getattr(h, method)(value)
+
+
+# The honeycomb-only terms of RESTRICTED_TERMS and the pyqula method that
+# adds each.
+_LATTICE_TERM_METHODS = {"haldane": "add_haldane",
+                         "antihaldane": "add_antihaldane",
+                         "kanemele": "add_kane_mele",
+                         "antikanemele": "add_anti_kane_mele"}
+
+
+def add_lattice_term(h, name, value, lattice_name=None):
+    """Add the honeycomb-only term `name` (_LATTICE_TERM_METHODS) with
+    `value` to h, the way every builder should: a zero value adds nothing,
+    and neither does a field term_shown() hides for `lattice_name`. A value
+    typed on Honeycomb stays in its field after a switch to Kagome or Lieb,
+    where the field is hidden, and pyqula's Haldane-type terms do act on
+    those lattices: calling the method directly applied a term the user can
+    no longer see, and that the generated code (codeview.is_active()) leaves
+    out. `lattice_name` as for add_staggered_term(); the spin side is the
+    caller's, which skips the spin terms for Spinless."""
+    if _is_zero(value): return
+    if not term_shown(name, lattice_name): return
+    getattr(h, _LATTICE_TERM_METHODS[name])(value)

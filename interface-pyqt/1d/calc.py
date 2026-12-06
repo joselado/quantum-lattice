@@ -78,13 +78,13 @@ def initialize(accessor=qtwrap):
     h.add_zeeman(accessor.get_array("exchange"))
     if abs(accessor.get("rashba")) > 0.0: h.add_rashba(accessor.get("rashba"))  # Rashba field
     latticeterms.add_staggered_term(h,"mAF",accessor.get("mAF"),accessor.getbox("lattice"))  # AF order
-    h.add_kane_mele(accessor.get("kanemele")) # intrinsic SOC
-    h.add_anti_kane_mele(accessor.get("antikanemele"))
+    latticeterms.add_lattice_term(h,"kanemele",accessor.get("kanemele"),accessor.getbox("lattice")) # intrinsic SOC
+    latticeterms.add_lattice_term(h,"antikanemele",accessor.get("antikanemele"),accessor.getbox("lattice"))
   latticeterms.add_staggered_term(h,"mAB",accessor.get("mAB"),accessor.getbox("lattice"))  # sublattice imbalance
   h.add_crystal_field(accessor.get("crystalfield"))
   h.shift_fermi(accessor.get("fermi")) # shift fermi energy
-  h.add_haldane(accessor.get("haldane")) # intrinsic SOC
-  h.add_antihaldane(accessor.get("antihaldane"))
+  latticeterms.add_lattice_term(h,"haldane",accessor.get("haldane"),accessor.getbox("lattice")) # intrinsic SOC
+  latticeterms.add_lattice_term(h,"antihaldane",accessor.get("antihaldane"),accessor.getbox("lattice"))
   h.add_peierls(accessor.get("peierls")) # magnetic field
   if hamiltoniantype.wants_nambu(accessor):
     h.setup_nambu_spinor() # establish the BdG structure even if
