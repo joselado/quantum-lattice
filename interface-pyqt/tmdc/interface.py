@@ -17,7 +17,7 @@ labels' own names are generated and referenced by nothing.
 from interfacetk.formbuilder import (build, button, button_row, combo, field,
                                      note, page, tab)
 
-# operators.operator_list, set at runtime by tmdc.py's set_combobox() calls -
+# common.OPERATOR_LIST, set at runtime by tmdc.py's set_combobox() calls -
 # left empty here rather than duplicated
 OPERATORS = ()
 

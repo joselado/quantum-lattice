@@ -114,8 +114,15 @@ def berry_green_kfunction(h,delta=1e-3,operator=None,dk=1e-4):
 
   operator, if given, is an already resolved operator (see
   topology.get_operator), applied as operator(omega,k=k) on the full
-  matrix before the trace. A sparse Hamiltonian is turned into a dense
-  copy, since the Green's function is dense anyway."""
+  matrix before the trace. It is not checked to commute with H. One that
+  commutes gives the curvature of each of its sectors, weighted by its
+  eigenvalue, so its integral is the Chern number of each sector. One that
+  does not gives the operator-weighted Berry curvature, the trace of the
+  operator against this Green-function curvature, which is well defined
+  but whose integral is not quantized: the valley operator of
+  examples/2d/valley_chern is tau_z times a function of k, and commutes
+  with the first-neighbor H only at K and K'. A sparse Hamiltonian is
+  turned into a dense copy, since the Green's function is dense anyway."""
   import scipy.integrate as integrate
   h = dense_hamiltonian(h,"the Green's function Berry curvature (use "
           "mode='Wilson' without an operator for a large cell)")
@@ -174,9 +181,10 @@ def berry_operator(h,delta=1e-1,**kwargs):
         def bk(k):
             return berry_green_generator(gk,k=k,dk=delta/100,
                     full=True,gI=gI,**kwargs)
-        def outf(w,k=[0.,0.,0.]):
-            m = hk(k) # bloch Hamiltonian
-            e = algebra.braket_wAw(w,m) # energy
+        def outf(w,k=[0.,0.,0.],e=None):
+            # B(k,e) is linear at a fixed energy e; on one state without
+            # e, the energy of the state
+            if e is None: e = algebra.braket_wAw(w,hk(k)).real
             Be = bk(k)(e)
             Be = (Be + algebra.dagger(Be))/2. # Hermitian
             o = Be@(delta*w) # Berry curvature
@@ -186,9 +194,8 @@ def berry_operator(h,delta=1e-1,**kwargs):
         def gI(**kwargs): # workaround for inverse of Green's function
             return gk(**kwargs,inv=True) # make the inverse
         def bk(k): return berry_green_generator_sparse(gk,k=k,gI=gI,**kwargs)
-        def outf(w,k=[0.,0.,0.]):
-            m = hk(k) # bloch Hamiltonian
-            e = algebra.dot(w,m*w) # energy
+        def outf(w,k=[0.,0.,0.],e=None):
+            if e is None: e = algebra.dot(w,hk(k)@w).real # see above
             w2 = bk(k)(e)@(delta*w) # Operator times WF
             # to think, perhaps this should be <v|B|v>|v>
             # currently it is B|v>

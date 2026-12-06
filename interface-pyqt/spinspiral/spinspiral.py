@@ -22,8 +22,8 @@ from pyqula import algebra # dense/sparse-agnostic matrix helpers
 
 common.initialize(qtwrap) # do several common initializations
 
-qtwrap.set_combobox("bands_color",operators.operator_list)
-qtwrap.set_combobox("dos_operator",operators.operator_list)
+qtwrap.set_combobox("bands_color",common.OPERATOR_LIST)
+qtwrap.set_combobox("dos_operator",common.OPERATOR_LIST)
 
 pickup_hamiltonian = lambda: common.pickup_hamiltonian(qtwrap,initialize)
 
@@ -42,7 +42,7 @@ LATTICES = {
 # term, and latticeterms' RESTRICTED_TERMS would hide it outright on any
 # non-honeycomb lattice, i.e. on both lattices this mode offers
 from interfacetk import latticeterms
-latticeterms.connect(qtwrap,lambda: getbox("lattice"),restrict_widgets=False,
+latticeterms.connect(qtwrap,lambda: getbox("lattice"),restrict_widgets=False,flat=True,
     dimensionality=lambda: LATTICES[getbox("lattice")]().dimensionality)
 
 

@@ -25,7 +25,7 @@ from interfacetk import codeview
 from interfacetk.ql_interface import * # import all the libraries needed
 from interfacetk import common # common routines for all the geometries
 common.initialize(qtwrap) # do several common initializations
-qtwrap.set_combobox("dos_operator",operators.operator_list)
+qtwrap.set_combobox("dos_operator",common.OPERATOR_LIST)
 
 from interfacetk import interfacetk
 modify_geometry = lambda x: interfacetk.modify_geometry(x,qtwrap)
@@ -41,7 +41,8 @@ pickup_hamiltonian = lambda: common.pickup_hamiltonian(qtwrap,initialize,do_scf=
 
 from interfacetk import hamiltoniantype
 from interfacetk import latticeterms
-latticeterms.connect(qtwrap,lambda: getbox("lattice"),dimensionality=1) # hide honeycomb-only
+latticeterms.connect(qtwrap,lambda: getbox("lattice"),dimensionality=1,
+    flat=lambda: getbox("lattice") in ("Chain","Bichain")) # hide honeycomb-only
                                                          # terms (Haldane,
                                                          # Kane-Mele, valley)
                                                          # for other lattices

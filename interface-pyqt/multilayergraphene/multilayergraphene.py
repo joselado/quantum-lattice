@@ -21,7 +21,7 @@ scfterms.build(qtwrap) # build the Density-density/Spin-spin mean field tabs (wi
 from interfacetk.qh_interface import * # import all the libraries needed
 from interfacetk import common 
 common.initialize(qtwrap) # initilizations
-qtwrap.set_combobox("dos_operator",operators.operator_list)
+qtwrap.set_combobox("dos_operator",common.OPERATOR_LIST)
 
 from interfacetk import interfacetk
 modify_geometry = lambda x: interfacetk.modify_geometry(x,qtwrap)
@@ -42,7 +42,8 @@ qtwrap.set_combobox("lattice",cs=cs)
 # classifier below is a constant rather than reading that combobox.
 from interfacetk import hamiltoniantype
 from interfacetk import latticeterms
-latticeterms.connect(qtwrap,lambda: "Honeycomb",dimensionality=2)
+latticeterms.connect(qtwrap,lambda: "Honeycomb",dimensionality=2,
+    flat=lambda: len(getbox("lattice"))==1) # one layer: no extent in z
 
 
 STACKING_OFFSETS = {"A": -1, "B": 0, "C": 1}

@@ -31,6 +31,17 @@ def get_operator(h,opname,projector=False):
 
 
 
+# The operator names the "color by"/projection dropdowns offer, as
+# get_operator() above accepts them. It used to be read from pyqula's
+# operators.operator_list, which upstream removed as unused by pyqula
+# itself; the choice of what a dropdown offers belongs to the interface.
+# latticeterms.ITEM_RULES then filters it per lattice, Hilbert space and
+# dimensionality.
+OPERATOR_LIST = ["None","Sx","Sy","Sz","valley","sublattice","Berry",
+    "valleyberry","IPR","electron","hole","Bulk","Surface",
+    "xposition","yposition","zposition"]
+
+
 SPIN_OPERATORS = ("Sx","Sy","Sz")
 
 
@@ -1346,14 +1357,14 @@ def initialize(window):
     # scf_initialization is populated by latticeterms.py instead (exactly
     # the guess modes matching a term this mode/lattice combination
     # actually has, plus "random" - see latticeterms._scf_guess_items())
-    window.set_combobox("bands_color",operators.operator_list)
+    window.set_combobox("bands_color",OPERATOR_LIST)
     # fs_operator is deliberately NOT populated here: heavyfermion (which
     # calls this initialize()) keeps its own hand-authored fs_operator item
     # list (dispersive_electrons/kondo_sites/None) - overwriting it with
-    # operators.operator_list here would clobber that. 2d.py, the only
+    # OPERATOR_LIST here would clobber that. 2d.py, the only
     # other mode with this field, populates it itself - see
     # latticeterms.py's RESTRICTED_TERMS docstring.
-    window.set_combobox("operator_kdos",operators.operator_list)
+    window.set_combobox("operator_kdos",OPERATOR_LIST)
 
 
 

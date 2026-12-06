@@ -186,7 +186,10 @@ sublattices, and each is offered only when those hold. A choice you made
 comes back selected as soon as it is offered again, e.g. after switching
 to Spinless and back. The Berry-curvature operators are only offered for
 two-dimensional systems, and the bulk/surface projectors up to two
-dimensions. Modes without the Hamiltonian type dropdown filter their menus
+dimensions. The bulk/surface projectors separate the sites by their
+position across the system, by y for a ribbon and by z for a film, so they
+are offered only when the system has some width in that direction: not for
+a single chain, and not for a monolayer. Modes without the Hamiltonian type dropdown filter their menus
 by what their Hamiltonian always is: twisted multilayer graphene is
 spinless, and transition metal dichalcogenides offer the hole projector
 once s-wave pairing is set.

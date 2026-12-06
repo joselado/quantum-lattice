@@ -8,7 +8,9 @@ from .. import algebra
 class Embedded_Hamiltonian():
     def __init__(self,H,delta=1e-4,selfenergy=None):
         self.H = H.copy() # copy Hamiltonian
-        self.selfenergy = object2selfenergy(selfenergy,H)
+        # delta is the default height of the selfenergy wherever a routine
+        # has no G0 height of its own
+        self.selfenergy = object2selfenergy(selfenergy,H,delta=delta)
         self.delta = delta
     def get_density_matrix(self,delta=None,**kwargs):
         """Return the density matrix, in the index convention of
@@ -17,9 +19,13 @@ class Embedded_Hamiltonian():
         if delta is None: delta = self.delta # default broadening
         return get_dm(self,delta=delta,**kwargs)
     def get_gf(self,**kwargs):
-        # Green's function of the Hamiltonian
-        gf0 = self.H.get_gf(**kwargs) 
-        selfe = self.selfenergy(**kwargs) # store selfenergy
+        """Green's function with the selfenergy. The selfenergy is taken
+        at the height delta of G0, the default of Hamiltonian.get_gf when
+        delta= is not given"""
+        from ..htk.green import get_gf as h_get_gf
+        delta = kwargs.pop("delta",_default_delta(h_get_gf)) # height of G0
+        gf0 = self.H.get_gf(delta=delta,**kwargs)
+        selfe = self.selfenergy(delta=delta,**kwargs) # at the same height
         gf = algebra.inv(algebra.inv(gf0) - selfe) # full Green's function
         return gf # return full Green's function
     def set_multihopping(self,*args):
@@ -40,6 +46,13 @@ class Embedded_Hamiltonian():
 
 
 
+def _default_delta(f):
+    """The default delta of the routine f that builds a G0, so that the
+    selfenergy is added at the same height without a second copy of it"""
+    import inspect
+    return inspect.signature(f).parameters["delta"].default
+
+
 def _dagger(s):
     """Hermitian conjugate of a matrix, sparse or dense, or of a number"""
     if np.isscalar(s): return np.conjugate(s)
@@ -56,7 +69,13 @@ def object2selfenergy(self,H,delta=1e-4,**kwargs):
     energies by the density matrix, so it has to be analytic in the upper
     half plane, as a causal selfenergy is; one that is not carries
     analytic=False (embeddingtk.selfenergies.semimetal) and get_dm refuses
-    it (bug_audit_6.md #13)"""
+    it (bug_audit_6.md #13).
+
+    A callable that names delta in its signature is handed energy=z and
+    delta=, and has to return Sigma(z + i delta) itself. Any other callable
+    is handed energy=z+i delta and no delta, so a function of the energy
+    alone gives the Sigma that goes with G(z + i delta)
+    (embeddingtk.selfenergies.names_delta)."""
     if self is None: # no selfenergy provided
         return lambda **kwargs: 0.
     elif algebra.ismatrix(self): # matrix provided
@@ -69,11 +88,16 @@ def object2selfenergy(self,H,delta=1e-4,**kwargs):
           raise ValueError("the selfenergy matrix does not have the same "
                   "dimension as the Hamiltonian")
     elif callable(self): # the retarded selfenergy as a function of energy
+        from .selfenergies import names_delta
+        if names_delta(self): # it adds i delta itself
+            retarded = lambda z,d,**kw: self(energy=z,delta=d,**kw)
+        else: # it is handed the complex energy z + i delta
+            retarded = lambda z,d,**kw: self(energy=z+1j*d if d!=0. else z,
+                                             **kw)
         def f(energy=0.,delta=delta,**kwargs):
             if delta<0.: # advanced, the continuation below the real axis
-                return _dagger(self(energy=np.conjugate(energy),
-                    delta=-delta,**kwargs))
-            return self(energy=energy,delta=delta,**kwargs)
+                return _dagger(retarded(np.conjugate(energy),-delta,**kwargs))
+            return retarded(energy,delta,**kwargs)
         f.analytic = getattr(self,"analytic",True)
         return f
     else: 
@@ -98,6 +122,38 @@ def get_dm(self,delta=1e-2,emin=-10.,eps=1e-4,**kwargs):
 
     eps: absolute tolerance of the adaptive contour integral, kept apart
         from the keywords that go to get_gf
+    delta: a regulator, the height of the contour above (and below) the
+        real axis, and no longer the Lorentzian broadening of the levels.
+        The two semicircles run from emin to the Fermi energy at a height
+        delta, and the two vertical segments that close them are added by
+        the midpoint rule, delta/2pi [G(i delta/2) + G(-i delta/2)
+        - G(emin + i delta/2) - G(emin - i delta/2)], whose error goes as
+        delta^3. Without the segments the occupations were a Lorentzian
+        step with tails delta/E, 2e-3 off at delta=1e-2 next to a gap or a
+        Fermi surface. At the default delta=1e-2 and eps the error
+        measured against exact density matrices was 1.6e-7 to 2.6e-7 on
+        chains with a selfenergy and about 4e-7 on two 1d crystals
+        (future_development/bug_audit_6.md, the embedding entry); the
+        ends to first order, at the height delta, gave 2e-5 to 3e-5 with
+        a selfenergy and 2.5e-6 to 3.7e-6 on the 1d crystals. In 2d
+        the ends do not set the error, the k-meshes of the contour
+        points do (embedding.contour_mesh). On the spinless square metal
+        at the default delta and eps, against the exact density, the
+        onsite energies -1.3, -0.6, 0.37, 0.9 and 2.1 give 5.6e-4,
+        1.6e-5, 5.8e-5, 3.0e-4 and 1.7e-4, so a 2d metal at the default
+        is good to about 1e-4 to 6e-4 and not to 1e-6. The cost scatters
+        too: 2 s at 0.37 and about 270 s at -1.3 and 2.1, where the
+        adaptive contour takes 10^4 points instead of about 100; the
+        likely reason, not checked yet, is that the mesh 8/eta changes by
+        one point at a time and the integrand jumps there
+        (bug_audit_6.md, the embedding entry). The mesh of
+        the points close to the real axis is the module setting
+        embedding.nk_contour_cap (50); raising it lowers the error, on
+        the honeycomb lattice to 4e-6 at cap 100 and 1.6e-7 with no cap
+        (embedding.nk_contour_cap = 10**9) at about three times the time
+        (bug_audit_9.md #78), and on the square metal this was not
+        measured yet. A gapped 2d crystal is good to about 3e-6 at the
+        default. The ends cost four Green's functions
 
     The integral runs on a contour of complex energies, which needs a
     selfenergy analytic in the upper half plane. A constant matrix is, and
@@ -105,14 +161,23 @@ def get_dm(self,delta=1e-2,emin=-10.,eps=1e-4,**kwargs):
     semimetal selfenergy -i Gamma |E|, gave entries off by 0.3 against the
     real-axis integral, and is refused (bug_audit_6.md #13). This holds for
     Embedded_Hamiltonian and for the boundary embedding of Embedding.
+    A callable that names delta is handed energy=z and delta= and has to
+    return Sigma(z + i delta), and any other callable is handed the
+    energy z + i delta, so that the selfenergy and G(z + i delta) are one
+    analytic function, in both embeddings (object2selfenergy). Before, a
+    callable of the energy alone got z without the i delta, and the error went
+    as delta, 7e-4 at delta=1e-2 on a chain with Sigma = 0.8/(E - 0.5 +
+    0.6i) on its two ends (bug_audit_6.md, the embedding entry).
 
     An Embedding in a 3d crystal takes gf_mode="triangle" by default, since
     the tetrahedra are the only bulk Green's function there. They take the complex
     energy of each contour point as a real energy with a broadening. The
     contour took 60 and 76 points at the default eps on
-    the two diamond crystals that were measured, and each point
-    diagonalizes the nk^3 mesh again, so pass an nk that resolves the
-    bands, not the default of the real-axis sweeps
+    the two diamond crystals that were measured. The nk^3 mesh is
+    diagonalized once for the whole contour and the lower half reuses the
+    points of the upper half (dostk.simplexdos.keep_green_mesh), but each
+    point still pays a sum over the simplices of the mesh, so pass an nk
+    that resolves the bands, not the default of the real-axis sweeps
     (future_development/qtci_dos_green.md). In 2d, in the default
     gf_mode "adaptive", Embedding.get_density_matrix integrates
     embedding.ContourGreen instead: the contour points take a mesh tied to
@@ -132,9 +197,18 @@ def get_dm(self,delta=1e-2,emin=-10.,eps=1e-4,**kwargs):
     fa = lambda e: self.get_gf(energy=e,delta=delta,**kwargs) # advanced
     fr = lambda e: self.get_gf(energy=e,delta=-delta,**kwargs) # retarded
     from ..integration import complex128contour
-    Ra = complex128contour(fa,xmin=emin,xmax=0.,eps=eps,mode="upper") # return the integral
-    Rr = complex128contour(fr,xmin=emin,xmax=0.,eps=eps,mode="lower") # return the integral
+    from ..dostk.simplexdos import keep_green_mesh
+    with keep_green_mesh(): # one mesh of the tetrahedra for the contour
+        Ra = complex128contour(fa,xmin=emin,xmax=0.,eps=eps,mode="upper")
+        Rr = complex128contour(fr,xmin=emin,xmax=0.,eps=eps,mode="lower")
+        # the two vertical ends that close the contour, at the Fermi energy
+        # and at emin, int_0^delta dy [G(E+iy) + G(E-iy)], by the midpoint
+        # rule, delta [G(E+i delta/2) + G(E-i delta/2)]
+        f = lambda e: (self.get_gf(energy=e,delta=delta/2.,**kwargs)
+                       + self.get_gf(energy=e,delta=-delta/2.,**kwargs))
+        ends = f(0.) - f(emin)
     rho = 1j*(Ra-Rr)/(2.*np.pi) # usual density matrix
+    rho = rho + delta/(2.*np.pi)*ends
     return np.transpose(rho) # full_dm convention
 
 
@@ -149,11 +223,14 @@ def get_A(self,delta=1e-3,**kwargs):
 def get_kdos(self,energies=None,kpath=None,write=None,**kwargs):
     """Compute k-resolved DOS. Returns the k index, the energy and the
     k-resolved DOS as three columns, and writes them to KDOS.OUT unless
-    write=False"""
+    write=False. The selfenergy is taken at the height delta of G0, the
+    default of Hamiltonian.get_gk_gen when delta= is not given"""
     write = filewrite.resolve(write,True) # the call, else the global switch
+    # the selfenergy at the height of G0, the default of get_gk_gen
+    delta = kwargs.pop("delta",_default_delta(self.H.get_gk_gen))
     def f(e,k): # function to evaluate
-        gf0 = self.H.get_gk_gen(**kwargs)(e=e,k=k) # get Green's function
-        selfe = self.selfenergy(energy=e,**kwargs) # selfenergy
+        gf0 = self.H.get_gk_gen(delta=delta,**kwargs)(e=e,k=k) # G0
+        selfe = self.selfenergy(energy=e,delta=delta,**kwargs) # selfenergy
         gf = algebra.inv(algebra.inv(gf0) - selfe) # full Green's function
         return -np.trace(gf).imag # return full Green's function
     if energies is None: energies = np.linspace(-1.0,1.0,100)

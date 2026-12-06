@@ -9,9 +9,13 @@ def collect_hopping(h):
     """Collect the hoppings in a new list"""
     td = dict() # dictionary
     zero = h.intra*0.0 # initialize
-    for t in h.hopping: td[tuple(t.dir)] = zero.copy() # initialize
-    for t in h.hopping: 
-        td[tuple(t.dir)] += t.m # add
+    # zero + m starts each direction, as zero.copy() += m did, but without
+    # a copy of zero per hopping: on a dense Nambu supercell those copies
+    # were most of the time of add_pairing
+    for t in h.hopping:
+        key = tuple(t.dir)
+        if key in td: td[key] += t.m # add
+        else: td[key] = zero + t.m # first one
     ts = [] # empty list
     for key in td:
         if np.max(np.abs(td[key]))>1e-6:
@@ -538,6 +542,30 @@ def close_enough_bruteforce(rs1,rs2,rcut=2.0):
         if dr<rcut2: return True
     return False
 
+
+
+def no_multicell_mismatch(h,h1):
+  """Frobenius norm of the difference between the hoppings of the
+  multicell Hamiltonian h and the ones that its non-multicell form h1
+  stands for, the intracell block included. It is zero unless h has a
+  hopping that the non-multicell form cannot hold, for instance one whose
+  opposite direction is not its dagger. No matrix is copied besides the
+  daggers and the differences."""
+  from scipy.sparse import issparse
+  d0 = dict()
+  d0[(0,0,0)] = h.intra
+  for t in h.hopping: d0[tuple(int(x) for x in t.dir)] = t.m
+  d1 = {(0,0,0): h1.intra}
+  for (d,t) in unit_cell_hoppings(h1):
+    d1[tuple(d)] = t
+    d1[tuple(-x for x in d)] = dagger(t)
+  total = 0.
+  for key in set(d0)|set(d1):
+    if key in d0 and key in d1: m = d0[key] - d1[key]
+    else: m = d0[key] if key in d0 else d1[key]
+    if issparse(m): total += np.sum(np.abs(m.data)**2)
+    else: total += np.sum(np.abs(np.asarray(m))**2)
+  return np.sqrt(total)
 
 
 def turn_no_multicell(h,tol=1e-5):

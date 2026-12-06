@@ -50,6 +50,38 @@ mf_file = "MF.pkl"  # same filename densitydensity.py uses
 KPM_KEYWORDS = ("scale", "npol", "ne", "cores", "kpm_prec", "kpm_radius")
 
 
+# the number of iterations in a row a KPM loop may spend with its field at
+# rest (its change below tol) and the charge of its density matrix above
+# tol, before it gives up (kpm_charge_stop). In single precision the trace
+# is noise of about 1e-8 per state, which at a few times 1e4 states is
+# above tol on most iterations, so without this the loop ran to maxiter,
+# or stopped only on a dip of the noise (future_development/
+# mean_field_survey.md). In double precision only the stops count, where
+# the charge still misses after the extra step: a field that wanders
+# below a loose tol leaves a lagged charge above it for a while (the
+# 66-state flake at tol=3e-2 stopped after ten such iterations, 3.6e-2 off,
+# where it converges with 1.7e-4 a few iterations later)
+KPM_CHARGE_PATIENCE = 10
+
+
+def kpm_single(kpm_prec):
+    """Whether the Chebyshev recursion runs in single precision"""
+    from ..kpmtk.densitymatrix_kpm import resolve_kpm_prec
+    return resolve_kpm_prec(kpm_prec) == "single"
+
+
+def kpm_charge_stop(scf, ite, diff, single):
+    """The SCF object of a KPM loop whose field stopped moving while the
+    charge of its density matrix, read from the trace of the expansion,
+    stayed above tol: not converged, held by the noise of the trace in
+    single precision, by the charge otherwise (scftk/convergence.py)"""
+    scf.converged = False
+    scf.iterations, scf.residual = ite, diff
+    scf.held_by = "kpm_single" if single else "charge"
+    scf.held_message = None
+    return scf
+
+
 def refuse_kpm_keywords(given, integration):
     """Raise a TypeError if any of the KPM keywords (KPM_KEYWORDS) in the
     dictionary given {name: value} was passed, i.e. is not None, to a loop
@@ -64,7 +96,7 @@ def refuse_kpm_keywords(given, integration):
 
 @mean_field_names
 def generic_densitydensity_kpm(h0, mf=None, mix=0.3, v=None, nk=DEFAULT_NK,
-        tol=1e-5, callback_mf=None, callback_dm=None, load_mf=True,
+        tol=1e-5, callback_mf=None, callback_dm=None, load_mf=False,
         compute_cross=True, compute_dd=True, verbose=1,
         compute_anomalous=True, compute_normal=True, maxiter=1000,
         T=1e-7, callback_h=None,
@@ -79,8 +111,10 @@ def generic_densitydensity_kpm(h0, mf=None, mix=0.3, v=None, nk=DEFAULT_NK,
     kpmtk.densitymatrix_kpm.resolve_kpm_prec). fermi is a
     kpmtk.densitymatrix_kpm.LaggedFermi that shifts every Hamiltonian by
     its Fermi level, after callback_h, and whose filling error enters the
-    convergence check. kpm_radius truncates the recursion of every
-    starting orbital to the sites within that many hops
+    convergence check as a charge, times the number of states, so the
+    returned density matrix holds the requested charge to tol in total
+    whatever the floor of the field. kpm_radius truncates the recursion of
+    every starting orbital to the sites within that many hops
     (kpmtk/truncation.py), None for the full recursion. backend, for a
     sparse h0, replaces the KPM density matrix by backend.dm(h,needed),
     the ultracell states of ultracelltk.meanfield.SparseBackend, which is
@@ -89,7 +123,7 @@ def generic_densitydensity_kpm(h0, mf=None, mix=0.3, v=None, nk=DEFAULT_NK,
     write = filewrite.resolve(write,True) # the call, else the global switch
     from .densitydensity import (get_mf, mix_mf, diff_mf, update_hamiltonian,
             hamiltonian2dict, set_hoppings, SCF, random_hermitian_guess,
-            mf_matches_hamiltonian, reject_leftover_kwargs, stop_file,
+            load_cached_mf, number_of_sites, reject_leftover_kwargs, stop_file,
             manual_stop)
     reject_leftover_kwargs(kwargs) # the end of the KPM call chain
     from .mfconstrains import obj2mf
@@ -105,14 +139,10 @@ def generic_densitydensity_kpm(h0, mf=None, mix=0.3, v=None, nk=DEFAULT_NK,
     h1 = h0.copy()
     h1.nk = nk
     h1.temperature = T # the smearing observables read it at
+    h1.filling = h1.filling_nk = None # set by the caller at a held filling
     if mf is None:
-        try:
-            if load_mf:
-                mf = inout.load(mf_file)
-                if not mf_matches_hamiltonian(h0,mf):
-                    raise ValueError("cached MF.pkl shape does not match this Hamiltonian")
-            else: raise
-        except:
+        if load_mf: mf = load_cached_mf(h0) # MF.pkl, if it fits
+        if mf is None:
             if sparse: mf = sparsemeanfield.random_guess(v,h1)
             else: mf = random_hermitian_guess(v,h1.intra.shape)
     elif type(mf) == str:
@@ -191,29 +221,49 @@ def generic_densitydensity_kpm(h0, mf=None, mix=0.3, v=None, nk=DEFAULT_NK,
         scf.tol = maxerror
         return scf
     ite = 0
+    nsites = number_of_sites(h1) # the check is per site
+    # the filling error is per state, so the charge error of the cell is
+    # that times the number of electron states, and it is held to tol in
+    # total whatever the floor of the field (mean_field_survey.md)
+    nstates = nsites*(2 if h1.has_spin else 1)
+    def charge_error(): return fermi.error*nstates
+    single = backend is None and kpm_single(kpm_prec)
+    misses = 0 # stops with the field at rest and the charge off
     while True:
         scf = f(mf)
         mfnew = scf.mf
-        diff = diff_mf(mfnew, mf)
+        diff = diff_field = diff_mf(mfnew, mf, nsites)
         # the iterates are at the requested filling only once the Fermi
         # level stops lagging behind the mean field, see LaggedFermi
-        if fermi is not None: diff = max(diff, fermi.error)
+        if fermi is not None: diff = max(diff, charge_error())
         mf = mix_mf(mfnew, mf, mix=mix)
         if callback_mf is not None: mf = callback_mf(mf)
         if verbose>0: print("ERROR in the KPM SCF cycle",ite,diff)
+        if diff_field>=maxerror: misses = 0 # the field moves again
+        elif diff>=maxerror and single: # the field at rest and the charge
+            # off in single precision, in a
+            misses += 1 # row, see KPM_CHARGE_PATIENCE
+            if misses>=KPM_CHARGE_PATIENCE:
+                return kpm_charge_stop(scf, ite, diff, single)
         if diff<maxerror:
             scf = f(mfnew)
             # the density matrix of the unmixed mean field was built at the
-            # Fermi level of the previous Hamiltonian; when that misses the
-            # filling, one more step on the same mean field takes the Fermi
-            # level of this Hamiltonian, so the returned density matrix
-            # holds the requested charge (7.6e-5 per state off before, at
-            # tol=2e-5 on a 66-state flake)
-            if fermi is not None and fermi.error>maxerror: scf = f(mfnew)
-            scf.converged = True
-            scf.iterations, scf.residual = ite, diff
-            if write: inout.save(scf.mf, mf_file) # MF.pkl, unless write=False
-            return scf
+            # Fermi level of the previous Hamiltonian; when its charge
+            # misses tol, one more step on the same mean field takes the
+            # Fermi level of this Hamiltonian, so the returned density
+            # matrix holds the requested charge (7.6e-5 per state off
+            # before, at tol=2e-5 on a 66-state flake)
+            if fermi is not None and charge_error()>maxerror: scf = f(mfnew)
+            if fermi is None or charge_error()<maxerror:
+                scf.converged = True
+                scf.iterations, scf.residual = ite, diff
+                if write: inout.save(scf.mf, mf_file) # MF.pkl, unless write=False
+                return scf
+            # the field is at rest and the charge still misses tol: the
+            # loop goes on, see KPM_CHARGE_PATIENCE
+            misses += 1
+            if misses>=KPM_CHARGE_PATIENCE:
+                return kpm_charge_stop(scf, ite, diff, single)
         if os.path.exists(stop_file): # stopped by hand, not converged
             return manual_stop(scf, ite, diff)
         if maxiter is not None and ite>=maxiter:
@@ -222,6 +272,36 @@ def generic_densitydensity_kpm(h0, mf=None, mix=0.3, v=None, nk=DEFAULT_NK,
             print("No convergence has been reached in",maxiter,"iterations, stopping")
             return scf
         ite += 1
+
+
+def _record_kpm_charge(scf, h, fermi, filling, T=None, engine="kpm"):
+    """Record on scf the charge of the density matrix it returns
+    (convergence.record_charge): from the trace moments of the last
+    expansion when the Fermi level is a LaggedFermi that read them, since
+    the loop computes only the entries of the density matrix the
+    interaction reads, otherwise from the diagonal of the density matrix
+    when every electron entry of it was computed, and None when not. A
+    charge off by tol or more makes the loop not converged
+    (convergence.check_charge)"""
+    from .convergence import (record_charge, dm_charge, has_full_diagonal,
+            check_charge, couples_every_orbital, mesh_size)
+    from .densitydensity import electron_dimension
+    nstates = electron_dimension(h)
+    count = getattr(fermi, "count", None)
+    if count is not None:
+        charge, measure = count*nstates, "kpm"
+    elif has_full_diagonal(scf.dm, has_eh=h.has_eh) and \
+            couples_every_orbital(scf.v, nstates):
+        charge, measure = dm_charge(scf.dm, has_eh=h.has_eh), "trace"
+    else: charge, measure = None, None
+    charge0 = None if filling is None else float(np.mean(filling))*nstates
+    record_charge(scf, charge, charge0, T=T,
+            nkpoints=mesh_size(h.nk, h.dimensionality), measure=measure,
+            engine=engine)
+    # the convergence contract, see scftk/convergence.py: a Nambu h at a
+    # filling keeps the Fermi level of the normal state in the KPM loop
+    nambu = h.has_eh and engine=="kpm" and filling is not None
+    check_charge(scf, "kpm_nambu" if nambu else "charge")
 
 
 @chemical_potential_names
@@ -285,6 +365,12 @@ def densitydensity_kpm(h, filling=0.5, fermi=None, verbose=0, nk=DEFAULT_NK,
             cores=cores, kpm_prec=kpm_prec, kpm_radius=kpm_radius,
             backend=backend, **kwargs)
     h = scf.hamiltonian
+    if mu is None and backend is None and not h.has_eh: # the filling the
+        # loop held, read back by the readouts (temperaturetk.occupations)
+        h.filling,h.filling_nk = filling,h.nk
+    _record_kpm_charge(scf, h, fermi, None if mu is not None else filling,
+            T=kwargs.get("T",1e-7),
+            engine="ultracell" if backend is not None else "kpm")
     if backend is not None: # the occupied ultracell levels, at T=0
         from . import sparsemeanfield as dc # its double countings, below
         etot = backend.band_energy(h)

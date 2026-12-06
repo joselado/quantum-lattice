@@ -12,7 +12,7 @@ nothing.
 from interfacetk.formbuilder import (build, button, button_row, check, combo,
                                      field, note, page, tab)
 
-# operators.operator_list, set at runtime by spinspiral.py's set_combobox()
+# common.OPERATOR_LIST, set at runtime by spinspiral.py's set_combobox()
 # calls - left empty here rather than duplicated
 OPERATORS = ()
 

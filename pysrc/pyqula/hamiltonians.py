@@ -153,9 +153,38 @@ class Hamiltonian():
         return full2profile(self,x,**kwargs)
 
     def get_chern(h,**kwargs):
+        """Chern number, see topology.chern. operator= is not checked to
+        commute with H: one that commutes gives the Chern number of each
+        of its sectors, weighted by its eigenvalue, one that does not the
+        integral of the operator-weighted Berry curvature, well defined
+        but not quantized (the valley Chern number of
+        examples/2d/valley_chern)"""
         return topology.chern(h,**kwargs)
 
+    def get_composite_fermion_hamiltonian(h,filling,**kwargs):
+        """Composite fermions of a fractional filling by flux attachment:
+        a magnetic supercell with the Fermi level in the gap above the
+        filled composite fermion bands, see compositefermion.py"""
+        from . import compositefermion
+        return compositefermion.composite_fermion_hamiltonian(h,filling,
+                **kwargs)
+
+    def get_composite_fermion_gap(h,filling,**kwargs):
+        """Gap of the composite fermions above their filled bands,
+        negative when the bands overlap, see compositefermion.py"""
+        from . import compositefermion
+        return compositefermion.composite_fermion_gap(h,filling,**kwargs)
+
+    def get_composite_fermion_hall(h,filling,**kwargs):
+        """Hall conductivity, in e^2/h, of the composite fermion state of a
+        fractional filling, C/(1+nflux*C), see compositefermion.py"""
+        from . import compositefermion
+        return compositefermion.composite_fermion_hall(h,filling,**kwargs)
+
     def get_berry_curvature(h,**kwargs):
+        """Berry curvature map, see topology.get_berry_curvature_master.
+        operator= gives the operator-weighted curvature and is not checked
+        to commute with H, see topology.chern"""
         return topology.get_berry_curvature(h,**kwargs)
 
     def get_anomalous_hall_conductivity(h,**kwargs):
@@ -489,7 +518,13 @@ class Hamiltonian():
         theirs, as an anisotropic exchange). "tdhf" needs the same k-mesh
         the mean field was converged on, and by default a gapped reference -- pass metal=True for an
         itinerant magnet, which decides the occupied and empty sets per
-        k-point instead. See bsetk.spinflip.magnon_bands_tdhf."""
+        k-point instead. For "tdhf" and "pair", and for "rpa" with an
+        interaction between sites, channel= picks the spin-flip channel:
+        "acoustic" (the default, with the Goldstone mode), "exchange" (the
+        other one, with the gapped exchange mode of a ferrimagnet), "both"
+        or "all" (the whole pair basis). The frequency scans of "pair" and
+        "rpa" read the names at positive frequency. See
+        bsetk.spinflip.magnon_bands_tdhf and chitk.pairchi.pair_rpa_poles."""
         import importlib
         module,name = _MAGNON_BAND_METHODS[magnon_band_method(method)]
         module = importlib.import_module("."+module,__package__)
@@ -507,7 +542,8 @@ class Hamiltonian():
     def get_magnon_energies(self,**kwargs):
         """Return the magnon energies at a single momentum q, from the
         spin-flip channel of the Bethe-Salpeter equation, see
-        bsetk.spinflip.magnon_energies"""
+        bsetk.spinflip.magnon_energies; channel= as in
+        get_magnon_bands(method="tdhf")"""
         from . import bse
         return bse.magnon_energies(self,**kwargs)
     def get_magnon_chern(self,**kwargs):
@@ -636,6 +672,12 @@ class Hamiltonian():
         self.fermi_energy = 0.0 # fermi energy at zero
         self.dimensionality = 0 # dimensionality of the Hamiltonian
         self.temperature = 0.0 # temperature of the Hamiltonian
+        # the filling a normal-state mean-field loop (or set_filling) held,
+        # and the mesh it held it on, from which the readouts rebuild the
+        # occupations of the loop (temperaturetk.occupations); None for any
+        # other Hamiltonian
+        self.filling = None
+        self.filling_nk = None
         self.is_sparse = False
         self.is_multicell = False # for hamiltonians with hoppings to several neighbors
         self.hopping_dict = {} # hopping dictonary
@@ -1163,7 +1205,11 @@ class Hamiltonian():
         Add an out-of-plane magnetic field, in flux quanta per unit area.
         A field whose gauge is not periodic on the lattice of the
         Hamiltonian raises ValueError; h.add_periodic_peierls(nphi) puts
-        any integer number of flux quanta through a periodic 2d cell
+        any integer number of flux quanta through a periodic 2d cell.
+        mag_field can also be a callable r -> B(r), a non-uniform field
+        for which a gauge is built (peierls.add_nonuniform_peierls, with
+        the grid spacing dr=); on a ribbon or a 2d cell it must be periodic,
+        and on a 2d cell its flux through the cell an integer
         """
         from .peierls import add_peierls
         add_peierls(self,mag_field=mag_field,**kwargs)
@@ -1185,6 +1231,7 @@ class Hamiltonian():
                     "Hamiltonians with the electron-hole (Nambu) degree of "
                     "freedom")
         from .rotate_spin import align_magnetism as align
+        rotate_spin.require_no_local_rotation_channels(self,"align_magnetism")
         f = lambda m: align(m,vectors) # align the matrix
         if vectors is None: # get the magnetization
             mx = self.get_vev("mx")
@@ -1338,18 +1385,16 @@ class Hamiltonian():
     def get_no_multicell(self):
         """Return a multicell Hamiltonian"""
         h1 = multicell.turn_no_multicell(self)
-        h0 = h1.get_multicell() # turn multicell again
-        diff = (self.get_multihopping() - h0.get_multihopping()).norm()
-        if diff>1e-6: 
-            for t in self.hopping:
-                print(t.m)
-                print(t.dir)
-            for t in h0.hopping:
-                print(t.m)
-                print(t.dir)
+        if not self.is_multicell or self.dimensionality>2: return h1 # as is
+        # the hoppings h1 stands for against those of self, without
+        # building the multicell form of h1: on a dense supercell of
+        # dimension 2560 that round trip took 0.9 s, in copies
+        diff = multicell.no_multicell_mismatch(self,h1)
+        if diff>1e-6:
             raise ValueError("this Hamiltonian cannot be written in the "
-                    "non-multicell form, it couples cells beyond first "
-                    "neighbors")
+                    "non-multicell form: it couples cells beyond first "
+                    "neighbors, or a hopping is not the dagger of the one "
+                    "in the opposite direction (difference %.2e)"%diff)
         else: return h1 # return the Hamiltonian
     def clean(self):
         """Clean a Hamiltonian"""
@@ -1357,8 +1402,8 @@ class Hamiltonian():
         clean_hamiltonian(self)
     def get_operator(self,name,**kwargs):
         """Return a certain operator"""
-        from . import operatorlist
-        return operators.object2operator(operatorlist.get_operator(self,name,
+        from .operatortk import registry
+        return operators.object2operator(registry.get_operator(self,name,
             **kwargs))
     def extract(self,name,**kwargs): 
         """Extract something from the Hamiltonian"""

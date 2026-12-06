@@ -143,8 +143,11 @@ RESTRICTED_TERMS = [
 # What the dropdown rules below are evaluated against: the page's lattice
 # name (None: the page doesn't restrict by lattice), its Hamiltonian type
 # (hamiltoniantype.HAMILTONIAN_TYPES) and the dimensionality of the
-# Hamiltonian it builds (None: not stated). connect() builds one per call.
-Context = namedtuple("Context", ["lattice_name", "hamiltonian_type", "dimensionality"])
+# Hamiltonian it builds (None: not stated), and whether its geometry is
+# flat across the bulk/edge direction (None: not stated, see connect()).
+# connect() builds one per call.
+Context = namedtuple("Context", ["lattice_name", "hamiltonian_type",
+                                 "dimensionality", "flat"])
 
 
 def _follows(term):
@@ -162,10 +165,17 @@ def _in_dimensions(*dims):
     return lambda c: c.dimensionality is None or c.dimensionality in dims
 
 
+def _bulk_and_edge(c):
+    """pyqula's bulk/surface projectors split the sites by their distance
+    to the center in 0d, by y in 1d and by z in 2d, and refuse a geometry
+    with no extent along that direction (a chain, a monolayer)."""
+    return _in_dimensions(0, 1, 2)(c) and not c.flat
+
+
 # Dropdown items that only apply to some pages: {item text, lower-cased:
 # rule(Context)}. Matched case-insensitively, since the same operator is
-# "Valley" in some Designer lists and "valley" in pyqula's
-# operators.operator_list (common.get_operator() accepts both). Operators
+# "Valley" in some Designer lists and "valley" in
+# common.OPERATOR_LIST (common.get_operator() accepts both). Operators
 # pyqula refuses on the wrong Hilbert space follow a term with the same
 # requirement: the spin operators follow the (spin-only) exchange field,
 # and the hole projector the (Nambu-only) s-wave pairing. pyqula defines
@@ -181,8 +191,8 @@ ITEM_RULES = {
     "hole": _follows("swave"),
     "berry": _in_dimensions(2),
     "valleyberry": _in_dimensions(2),
-    "bulk": _in_dimensions(0, 1, 2),
-    "surface": _in_dimensions(0, 1, 2),
+    "bulk": _bulk_and_edge,
+    "surface": _bulk_and_edge,
     "sublattice imbalance": _follows("mAB"),
     "antiferromagnetism": _follows("mAF"),
     "ferro": _follows("exchange"),
@@ -371,7 +381,9 @@ def apply_term_restrictions(form, lattice_name, hamiltonian_type=hamiltoniantype
 
     dimensionality = config.get("dimensionality")
     if callable(dimensionality): dimensionality = dimensionality()
-    context = Context(lattice_name, hamiltonian_type, dimensionality)
+    flat = config.get("flat")
+    if callable(flat): flat = flat()
+    context = Context(lattice_name, hamiltonian_type, dimensionality, flat)
     exclude = {item.lower() for item in config.get("exclude_items", ())}
     def allowed(item):
         return _item_allowed(item, context, exclude)
@@ -388,7 +400,7 @@ def apply_term_restrictions(form, lattice_name, hamiltonian_type=hamiltoniantype
 
 
 def connect(qtwrap, get_lattice_name, dimensionality=None, hamiltonian_type=None,
-            restrict_widgets=True, exclude_items=(), watch=()):
+            restrict_widgets=True, exclude_items=(), watch=(), flat=None):
     """Wire term restrictions to `get_lattice_name()` (a callable
     returning the mode's current lattice-family name, e.g.
     lambda: getbox("lattice"), or a constant for an always-honeycomb
@@ -402,6 +414,11 @@ def connect(qtwrap, get_lattice_name, dimensionality=None, hamiltonian_type=None
                          callable for a page where it depends on the
                          lattice), for the dimension-limited dropdown items
                          (ITEM_RULES' _in_dimensions()).
+      flat             - True if the geometry has no extent across the
+                         bulk/edge direction (y for a 1d page, z for a 2d
+                         page), a bool or a callable like dimensionality.
+                         Hides the Bulk/Surface operators, which pyqula
+                         refuses there (a chain, any monolayer).
       hamiltonian_type - a callable returning the page's Hamiltonian type,
                          for a page without the hamiltonian_type combobox
                          whose Hamiltonian isn't simply spinful (tbg is
@@ -417,7 +434,7 @@ def connect(qtwrap, get_lattice_name, dimensionality=None, hamiltonian_type=None
       watch            - more field names whose edits re-apply the rules
                          (tmdc's swave, which decides its Hamiltonian type)."""
     form = qtwrap.form
-    form._term_config = dict(dimensionality=dimensionality,
+    form._term_config = dict(dimensionality=dimensionality, flat=flat,
                              restrict_widgets=restrict_widgets,
                              exclude_items=tuple(exclude_items))
     # kept on the page so codeview.is_active() can ask term_shown() the

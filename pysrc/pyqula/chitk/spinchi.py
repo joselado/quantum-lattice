@@ -80,11 +80,24 @@ def _site_route_kwargs(H,kwargs):
     5.9e-2 at T=delta for delta = 1e-3 and 1e-4, the change of the moment
     between the two occupations. A Hamiltonian marked H.site_spin_vertex=True (the
     bond-only spinon saddle, see _use_pair_basis) keeps T=delta: its loop
-    has no magnetic channel, so no Goldstone zero ties the bubble to it."""
+    has no magnetic channel, so no Goldstone zero ties the bubble to it.
+
+    A loop that held a filling between two whole numbers of states left a
+    level partly filled. Its occupations are then those of the loop
+    (occupations=, temperaturetk.occupations.loop_occupations, built once
+    for every q), and not recomputed from energies that carry the rounding
+    of H: on a 6-site island at filling 0.3 and T=1e-7 a global spin
+    rotation moved the summed trace of the dressed response by 1e-6 to
+    3e-5 of 107, and a shift of H by 1e-13 by 1e-3."""
     if getattr(H,"site_spin_vertex",False): return kwargs
     T = mean_field_temperature(H,kwargs.get("T",None),None)
     if T is None: return kwargs # chiAB_q reads it as T=delta
-    return dict(kwargs,T=T)
+    out = dict(kwargs,T=T)
+    if T>0. and kwargs.get("occupations",None) is None:
+        from ..temperaturetk.occupations import loop_occupations
+        occ = loop_occupations(H,T) # the occupations of the loop, if any
+        if occ is not None: out["occupations"] = occ
+    return out
 
 
 _PAIR_ROUTE_KWARGS = ("energies","delta","nk","T","q","imode","ij_mode",
@@ -546,7 +559,8 @@ def magnon_bands(H,qpath=None,nq=None,write=None,**kwargs):
     or exchange, is scanned with the pair-basis ladder instead
     (chitk.pairchi.magnon_bands_pair, see _use_pair_basis), with the
     energies/delta/nk/T defaults of this function, and channel= is passed
-    to its pole search (chitk.pairchi.pair_rpa_poles).
+    to its pole search (chitk.pairchi.pair_rpa_poles), with the names of
+    the TDHF magnons and "acoustic" by default.
 
     Returns (qs,ws,gammas): qs is the integer index of the q-point along
     the path (the same convention used by get_bands for the k-axis),
@@ -566,8 +580,8 @@ def magnon_bands(H,qpath=None,nq=None,write=None,**kwargs):
         # passed here and not returned by _pair_route_kwargs, which the
         # response functions share
         kw = _pair_route_kwargs(H,kwargs,also=("channel",))
-        return magnon_bands_pair(H,qpath=qpath,nq=nq,write=write,
-                                 channel=kwargs.get("channel","auto"),**kw)
+        if "channel" in kwargs: kw["channel"] = kwargs["channel"]
+        return magnon_bands_pair(H,qpath=qpath,nq=nq,write=write,**kw)
     Ss = _full_spin_operators(H)
     U = _full_spin_U(H)
     if U is None: raise ValueError("Hamiltonian has no mean-field "

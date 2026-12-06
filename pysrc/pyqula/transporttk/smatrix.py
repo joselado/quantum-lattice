@@ -5,6 +5,39 @@ from ..algebra import dagger,sqrtm
 
 delta_smatrix = 1e-12 # delta for the smatrix
 
+# The smallest lead broadening used once the lead could not be resolved at
+# delta_smatrix, meaning that the lead has a state within about delta of
+# the energy. Its surface Green's function, and the selfenergy, then grow
+# like 1/delta, and the central Green's function cancels them, so the
+# roundoff grows like eps/delta^2. On a metallic armchair ribbon at E=0,
+# whose semi-infinite lead has an end state there, the escalation used to
+# stop at delta=1e-10, where the decimation passes its own check, and the
+# conductance came out 0 instead of 1; at 1e-8 a disordered junction was
+# still off by 3e-2. From 1e-7 on the error was below 2e-5 on every
+# junction tried, so the escalation goes straight to 10 sqrt(eps).
+# The decimation does not always fail near such a state: at E=3e-10 and
+# 3e-9 it passed its check at 1e-12 and the conductance still came out 0.
+# So the escalation also starts when a selfenergy is that of a state
+# closer than delta_lead_state to the energy, larger than |t|^2 over
+# delta_lead_state, with t the largest hopping of the lead.
+delta_lead_state = 10*np.sqrt(np.finfo(float).eps) # about 1.5e-7
+
+
+def _max_abs(m):
+    from scipy.sparse import issparse
+    if issparse(m): return np.max(np.abs(m.data)) if m.nnz>0 else 0.
+    return np.max(np.abs(np.asarray(m)))
+
+
+def _near_lead_state(ht,selfl,selfr):
+    """Whether one of the lead selfenergies is that of a state of the lead
+    closer than delta_lead_state to the energy, see above. An object
+    without lead hoppings (a LocalProbe) is not checked."""
+    ts = [getattr(ht,name,None) for name in ("left_inter","right_inter")]
+    if any(t is None for t in ts): return False
+    t2 = max(_max_abs(t) for t in ts)**2
+    return max(_max_abs(selfl),_max_abs(selfr))*delta_lead_state > t2
+
 
 def _lead_selfenergies(ht,energy,delta_lead,delta_max):
     """The two lead selfenergies, at the smallest broadening that actually
@@ -41,10 +74,18 @@ def _lead_selfenergies(ht,energy,delta_lead,delta_max):
             selfr = ht.get_selfenergy(energy,delta=d,lead=1,pristine=True)
         except ValueError:
             if not d<delta_max: raise # nothing left to try, report it
-            d = min(d*100.,delta_max) # escalate, bounded by the junction's
+            # escalate, bounded by the junction's delta, and at least to
+            # delta_lead_state, see above
+            d = min(max(d*100.,delta_lead_state),delta_max)
+            continue
+        if (d==delta_lead and d<delta_lead_state and d<delta_max
+                and _near_lead_state(ht,selfl,selfr)):
+            # resolved, but too close to a state of the lead, see above
+            d = min(delta_lead_state,delta_max)
             continue
         if d!=delta_lead: # tell the caller the S-matrix is less unitary
-            warnings.warn("the lead selfenergies could not be resolved at "
+            warnings.warn("the lead selfenergies could not be resolved, or "
+                "a state of the lead is too close to the energy, at "
                 "delta=%g at energy %g, so the S-matrix was evaluated at "
                 "delta=%g instead (the junction's own delta is %g). The "
                 "Fisher-Lee S-matrix is only unitary in the limit of small "
@@ -105,8 +146,9 @@ def get_smatrix(ht,energy=0.0,delta=None,as_matrix=False,check=True):
     # diagonal block needs its own identity matrix
     iden11 = np.array(np.identity(g11.shape[0],dtype=complex)) # create identity
     iden22 = np.array(np.identity(g22.shape[0],dtype=complex)) # create identity
-    sqgl = sqrtm(gammal) # only need this once
-    sqgr = sqrtm(gammar) # only need this once
+    from .selfenergy import cached_sqrtm # a quarter of a didv otherwise
+    sqgl = cached_sqrtm(gammal) # only need this once
+    sqgr = cached_sqrtm(gammar) # only need this once
     smatrix[0][0] = -iden11 + 1j*sqgl@g11@sqgl # matrix
     smatrix[0][1] = 1j*sqgl@g12@sqgr # transmission matrix
     smatrix[1][0] = 1j*sqgr@g21@sqgl # transmission matrix
@@ -151,7 +193,7 @@ def effective_tridiagonal_hamiltonian(intra,selfl,selfr,
         raise TypeError("the effective tridiagonal Hamiltonian takes the "
                 "central part as a list of blocks")
     n = len(intra) # number of blocks
-    iout = [[None for i in range(n)] for j in range(n)] # empty list
+    iout = [[None]*n for j in range(n)] # empty list
     ce = energy +1j*delta # complex energy
     for i in range(n):
       # each block gets its own identity, blocks can have different sizes
@@ -170,12 +212,15 @@ def effective_tridiagonal_hamiltonian(intra,selfl,selfr,
 
 def enlarge_hlist(ht):
     """Add a single cell of the leads to the central part"""
-    ho = ht.copy() # copy heterostructure
+    # a shallow copy: below only attributes are rebound, and a deepcopy of
+    # the whole junction took half of a didv on a 160-cell central region
+    from copy import copy
+    ho = copy(ht) # shares the leads and the blocks with ht
     if not ht.block_diagonal: # check that is in block diagonal form
         raise ValueError("enlarge_hlist needs a junction with a "
                 "block-diagonal central part")
     nc = len(ht.central_intra) # number of cells in the central
-    hcentral = [[None for i in range(nc+2)] for j in range(nc+2)]
+    hcentral = [[None]*(nc+2) for j in range(nc+2)]
     for i in range(nc): # intraterm
       hcentral[i+1][i+1] = ht.central_intra[i][i].copy() # common
     for i in range(nc-1): # interterm

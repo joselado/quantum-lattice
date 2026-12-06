@@ -15,7 +15,8 @@ def chiAB(h,q=None,nk=60,**kwargs):
         return chiAB_q(h,q=q,nk=nk,**kwargs)
     else:
         qs = h.geometry.get_kmesh(nk=nk) # get the kmesh
-        if kwargs.get("integration","grid")=="triangle" and \
+        if keywords.canonical(kwargs.get("integration","grid"),
+                _integrations)=="triangle" and \
                 kwargs.get("eigen",None) is None:
             # every q of the mesh takes its bands at k+q from the same
             # diagonalization of the k-mesh, done once on first use
@@ -37,6 +38,7 @@ def chiAB_q(h,energies=np.linspace(-3.0,3.0,100),q=[0.,0.,0.],nk=60,
                eigen=None, # shared diagonalization of the mesh (triangle)
                broadening="lorentzian", # how delta enters, see below
                _fdeg=1.0, # weight of a degenerate pair, 0 for Mermin
+               occupations=None, # the occupations of a mean-field loop
                ):
     """Compute AB response function
        - energies: energies of the dynamical response
@@ -79,6 +81,14 @@ def chiAB_q(h,energies=np.linspace(-3.0,3.0,100),q=[0.,0.,0.],nk=60,
          integration="triangle". Only integration="triangle" takes it, and
          only a MeshEigen of this same h object, unchanged since it
          diagonalized the mesh
+       - occupations: None, or the temperaturetk.occupations.LoopOccupations
+         of the mean-field loop that produced h, at T (the dressed spin
+         responses of chitk.spinchi pass it). The eigenvalues at k and k+q
+         go through its energies() before the kernels, so that a level the
+         loop filled in part keeps the occupation of the loop, snapped to
+         its multiplet, instead of one recomputed from energies that
+         carry the rounding of H, which moves it by 1e-15/T. One object
+         serves every q. integration="triangle" ignores it
 
        Each pair of states a (at k) and b (at k+q) contributes
        (f_a-f_b)<a|A|b><b|B|a>/(e_a-e_b-omega+i*delta). A degenerate pair,
@@ -123,6 +133,11 @@ def chiAB_q(h,energies=np.linspace(-3.0,3.0,100),q=[0.,0.,0.],nk=60,
     # float, so a Python list (h.get_chi(energies=[0.])) failed to compile;
     # atleast_1d also takes a single frequency given as a number
     energies = np.atleast_1d(np.asarray(energies,dtype=np.float64))
+    # q as a vector of three components, the missing ones zero, as
+    # integration="triangle" reads it: the mesh points are 3-vectors, so a
+    # q of two components failed to broadcast in k+q, and a single number
+    # was added to every component of k
+    q = _q_vector(q)
     integration = keywords.canonical(integration,_integrations) # any case
     broadening = keywords.canonical(broadening,_broadenings)
     if broadening not in _broadenings:
@@ -133,7 +148,7 @@ def chiAB_q(h,energies=np.linspace(-3.0,3.0,100),q=[0.,0.,0.],nk=60,
         return _broadenings["mermin"](h,energies=energies,q=q,nk=nk,
                 pAs=pAs,pBs=pBs,delta=delta,T=T,A=A,B=B,projs=projs,
                 imode=imode,ij_mode=ij_mode,mode=mode,chi_prec=chi_prec,
-                integration=integration,eigen=eigen)
+                integration=integration,eigen=eigen,occupations=occupations)
     use_gpu = gpu.get_gpu() # the package-wide CPU/GPU switch
     if chi_prec is None: # the fast option where one exists
         chi_prec = "single" if use_gpu else "double"
@@ -207,6 +222,9 @@ def chiAB_q(h,energies=np.linspace(-3.0,3.0,100),q=[0.,0.,0.],nk=60,
         m2 = hk(k+q) # get Hamiltonian
         es2,ws2 = algebra.eigh(m2)
         ws2 = np.array(ws2.T,dtype=np.complex128)
+        if occupations is not None: # the levels of the loop
+            es1 = occupations.energies(es1,temp)
+            es2 = occupations.energies(es2,temp)
         def getAB(Ai,Bj): # compute for a single operator
             return chiAB_jit(ws1,es1,ws2,es2,energies,Ai,Bj,temp,delta,_fdeg)
         if mode=="matrix": # return a matrix
@@ -254,10 +272,12 @@ def chiAB_q(h,energies=np.linspace(-3.0,3.0,100),q=[0.,0.,0.],nk=60,
                     dtype=np.complex128) # H(k+q)
             out = chi_matrix_kmesh_gpu(hks1,hks2,energies,np.array(pAs),
                                        np.array(pBs),temp,delta,
-                                       chi_prec=chi_prec)
+                                       chi_prec=chi_prec,
+                                       occupations=occupations)
         elif ij_mode=="accelerated": # (maybe?) accelerated function
             parallel.set_num_threads() # set the number of threads
-            out = chiAB_matrix_ksum(h,ks,q,energies,A,B,temp,delta)
+            out = chiAB_matrix_ksum(h,ks,q,energies,A,B,temp,delta,
+                    occupations=occupations)
         elif ij_mode=="explicit": # explicit function, this is preferred
             out = [getk(k) for k in ks] # call
             out = np.mean(out,axis=0) # sum over kpoints
@@ -287,6 +307,19 @@ def chiAB_q(h,energies=np.linspace(-3.0,3.0,100),q=[0.,0.,0.],nk=60,
 
 
 
+def _q_vector(q):
+    """q in units of the reciprocal lattice vectors as an array of three
+    components, the components not given set to zero; None is q=0"""
+    qv = np.zeros(3)
+    if q is not None:
+        qa = np.array(q,dtype=np.float64).ravel()
+        if len(qa)>3:
+            raise ValueError("q must have at most three components, got "
+                    +str(len(qa)))
+        qv[:len(qa)] = qa
+    return qv
+
+
 def _chi_triangle(h,**kwargs):
     from .simplexchi import chi_triangle
     return chi_triangle(h,**kwargs)
@@ -297,7 +330,7 @@ _integrations = {"grid":None, # the Lindhard sum of chiAB_q itself
 
 
 def _mermin(h,energies,q,nk,pAs,pBs,delta,T,A,B,projs,imode,ij_mode,
-        mode,chi_prec,integration,eigen):
+        mode,chi_prec,integration,eigen,occupations=None):
     """The Mermin response of chiAB_q(broadening="mermin"), see there"""
     from .. import gpu
     if integration!="grid" or imode!="mesh" or ij_mode!="explicit" or \
@@ -319,7 +352,8 @@ def _mermin(h,energies,q,nk,pAs,pBs,delta,T,A,B,projs,imode,ij_mode,
                 "delta>0, got delta="+str(delta))
     _require_conserved_density(h,A,B)
     T = kubo_temperature(T,delta) # as the Lorentzian response
-    kw = dict(q=q,nk=nk,T=T,A=A,B=B,mode="matrix",chi_prec="double")
+    kw = dict(q=q,nk=nk,T=T,A=A,B=B,mode="matrix",chi_prec="double",
+            occupations=occupations)
     # the Lorentzian response at z = w - i*delta, degenerate pairs at zero
     (_,chiz) = chiAB_q(h,energies=energies,delta=delta,_fdeg=0.,**kw)
     # the exact static response: a delta far below every energy difference
@@ -624,9 +658,9 @@ def chiAB_full_matrix_jit_kmesh(ws1k,es1k,ws2k,es2k,omegas,A,B,T,delta):
 
 import scipy.linalg as lg
 
-def chiAB_matrix_ksum(h,ks,q,omegas,A,B,T,delta):
+def chiAB_matrix_ksum(h,ks,q,omegas,A,B,T,delta,occupations=None):
     """Perform the integral over k, using parallelization
-    over kpoints"""
+    over kpoints. occupations, see chiAB_q"""
     # this function is currently only implemented for spinful
     # a spinless and Nmabu implementation needs to be done
     if h.has_eh: raise NotImplementedError("the full-matrix response "
@@ -658,6 +692,9 @@ def chiAB_matrix_ksum(h,ks,q,omegas,A,B,T,delta):
         ws1k[ik,:,:] = ws1[:,:]
         ws2k[ik,:,:] = ws2[:,:]
         ik += 1
+    if occupations is not None: # the levels of the loop, see chiAB_q
+        es1k = occupations.energies(es1k,T)
+        es2k = occupations.energies(es2k,T)
     # and now perform the calculation in parallel
     out = chiAB_full_matrix_jit_kmesh(ws1k,es1k,ws2k,es2k,omegas,A,B,T,delta)
     out = np.transpose(out,(0,3,1,2)) # switch the indexes

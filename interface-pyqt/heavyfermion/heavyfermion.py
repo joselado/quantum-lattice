@@ -27,7 +27,7 @@ modify_geometry = lambda x: interfacetk.modify_geometry(x,qtwrap)
 select_atoms_removal = lambda: common.select_atoms_removal(get_geometry)
 pickup_hamiltonian = lambda: common.pickup_hamiltonian(qtwrap,initialize)
 
-qtwrap.set_combobox("dos_operator",operators.operator_list)
+qtwrap.set_combobox("dos_operator",common.OPERATOR_LIST)
 
 # filters dos_operator only (restrict_widgets=False: the rules were not
 # written with this page's Kondo-lattice fields in mind); its other operator

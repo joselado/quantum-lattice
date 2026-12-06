@@ -206,10 +206,11 @@
 # one -- convergence in nmax is this module's known, not-yet-built,
 # open piece; see JaxKeldyshCurrent's docstring for why it is fixed here.
 #
-# Requires the optional "jax" extra (pip install pyqula[jax]); only
-# imported lazily by transporttk.didv/keldyshtk.current when a caller
-# explicitly asks for method="keldysh_jax" or imports this module
-# directly -- never a hard dependency of the core package.
+# Requires the optional "jax" extra (pip install pyqula[jax]). Nothing in
+# the package imports it (see the STATUS note at the top): no method= of
+# didv reaches it, only a caller that imports this module directly, as
+# its test and examples/transport/keldysh_jax_benchmark do. It is never a
+# hard dependency of the core package.
 import warnings
 
 import numpy as np
@@ -398,7 +399,9 @@ def _current_integrand(static, selfenergy_packed, voltage, quasienergy, delta):
             Es_list.append((e+1j*delta)*iden - static["hii"][b] - sig_r)
             f = jnp.where(e < 0, 1.0, jnp.where(e > 0, 0.0, 0.5))  # T=0 Fermi step
             sl = -f*(sig_r - sig_r_dag)
-            SigLess_list.append(sl)
+            # the lesser part of the i*delta of the site, as in
+            # keldyshtk.current (its comment _sink_lesser)
+            SigLess_list.append(sl + 2j*delta*f*iden)
             if b == 0:
                 sigL_less[n+nmax] = sl
                 sigL_a[n+nmax] = sig_r_dag
@@ -417,7 +420,17 @@ def _current_integrand(static, selfenergy_packed, voltage, quasienergy, delta):
     sigL_less = jnp.stack(sigL_less); sigL_a = jnp.stack(sigL_a)
     M = Gr00 @ sigL_less + Gless00 @ sigL_a
     tr = jnp.einsum('nij,ji->n', M, static["tauz"])
-    return jnp.sum(tr).real
+    # from the left lead to the biased bond, as
+    # keldyshtk.current._weak_link_terms_jit: the bath of block 0 and the
+    # charge its pairing takes
+    es = quasienergy + (jnp.arange(ns)-nmax)*voltage
+    f = jnp.where(es < 0, 1.0, jnp.where(es > 0, 0.0, 0.5))
+    bath = jnp.einsum('nij,ji->n', Gr00*(2j*delta*f)[:, None, None]
+                      + 1j*delta*Gless00, static["tauz"])
+    h0 = static["hii"][0]
+    pair = jnp.einsum('nij,ji->n', h0 @ Gless00 - Gless00 @ h0,
+                      static["tauz"])
+    return jnp.sum(tr).real + jnp.sum(bath).real - 0.5*jnp.sum(pair).real
 
 
 def _boundary_eps(voltage, delta):

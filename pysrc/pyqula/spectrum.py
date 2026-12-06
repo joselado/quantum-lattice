@@ -25,67 +25,6 @@ from .fermisurfacetk.singlefs import fermi_surface
 
 
 
-def boolean_fermi_surface(h,write=None,output_file="BOOL_FERMI_MAP.OUT",
-                    e=0.0,nk=50,nsuper=1,reciprocal=False,
-                    delta=None):
-    """Calculates the Fermi surface of a 2d system"""
-    write = filewrite.resolve(write,True) # the call, else the global switch
-    if h.dimensionality!=2: # continue if two dimensional
-        raise ValueError("the boolean Fermi surface is only defined for 2d "
-                "Hamiltonians")
-    hk_gen = h.get_hk_gen() # gets the function to generate h(k)
-    kxs = np.linspace(-nsuper,nsuper,nk)  # generate kx
-    kys = np.linspace(-nsuper,nsuper,nk)  # generate ky
-    kdos = [] # empty list
-    kxout = []
-    kyout = []
-    if reciprocal: R = h.geometry.get_k2K() # get matrix
-    # setup a reasonable value for delta
-    if delta is None:
-      delta = 8./np.max(np.abs(h.intra))/nk
-    rs = [] # real space vectors
-    for x in kxs:
-      for y in kys:
-        rs.append([x,y,0.])
-        kxout.append(x)
-        kyout.append(y)
-    rs = np.array(rs) # real space vectors
-    ks = np.array([R@r for r in rs]) # change of basis
-    from .htk.eigenvectors import peigvalsh_bloch
-    es_batch = peigvalsh_bloch(hk_gen,ks) # batched eigh, shape (nk*nk,n)
-    for evals in es_batch: # loop over kpoints
-      de = np.abs(evals - e) # difference with respect to fermi
-      de = de[de<delta] # energies close to fermi
-      if len(de)>0: kdos.append(1.0) # add to the list
-      else: kdos.append(0.0) # add to the list
-    if write:  # optionally, write in file
-      f = open(output_file,"w") 
-      for (x,y,d) in zip(kxout,kyout,kdos):
-        f.write(str(x)+ "   "+str(y)+"   "+str(d)+"\n")
-      f.close() # close the file
-    return (kxout,kyout,d) # return result
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 from .bandstructure import braket_wAw
 
 
@@ -567,7 +506,7 @@ def get_fermi4filling(h,filling,nk=8,T=None,fractional=False):
     is how the states are occupied in densitymatrix.biorthogonal_dm.
     fractional, see get_fermi_energy_T; a Nambu h always rounds, since the
     charge of its paired state is held by scftk.superscf.BdGFermiLevel and
-    the fill of its shell (ShellFilling)"""
+    the fill of its shell (ShellFilling); its start is bdg_start"""
     T = fermi_sea_temperature(T)
     if h.has_eh: # the normal state; a BdG mean field corrects it on the
         # charge of the paired state, see scftk.superscf.BdGFermiLevel
@@ -580,6 +519,48 @@ def get_fermi4filling(h,filling,nk=8,T=None,fractional=False):
     else:
         es = eigenvalues(h,nk=nk,notime=True)
         return get_fermi_energy_T(es,filling,T=T,fractional=fractional)
+
+def bdg_start(mu,h,filling,nk=8,T=0.):
+    """The start of the Fermi level of a Bogoliubov-de Gennes h at a
+    filling (scftk.superscf.BdGFermiLevel, and set_filling of a Nambu h):
+    mu, the Fermi level of the normal state from a search that rounds the
+    count, clamped to within max(20 T, 1e-12) of the level that holds the
+    fraction, sorted(es)[floor(N)], when the count N on the mesh lies
+    between two whole numbers of states.
+
+    The rounded level can sit in a gap away from that level, out of the
+    shell of ShellFilling, 40 T wide, and the paired state with a dead
+    pairing then keeps the rounded charge (4.0 electrons for 3.6 on a
+    12-state island). Where mu is already that close the clamp returns it
+    unchanged, bit for bit, and a whole count is not touched. The count of
+    the search stays the rounded one, so the shell still fills the level.
+    Only the start is clamped, not the search: the compressibility of
+    BdGFermiLevel is a difference of two searches at filling +- df, and a
+    clamp of one of them to 20 T from the level of the other read as a
+    kappa far too large: on that island at T=1e-7, 6e5 in place of 2.3 at
+    filling 0.28 and 3e5 in place of 1.2 at 0.25 (measured)"""
+    if not h.has_eh or h.non_hermitian: return mu
+    from .klist import kmesh
+    nstates = (h.intra.shape[0]//2)*len(kmesh(h.dimensionality,nk=nk))
+    N = nstates*filling
+    if abs(N-round(N))<1e-9: return mu # a whole count
+    h0 = h.copy()
+    h0.remove_nambu()
+    es = eigenvalues(h0,nk=nk,notime=True)
+    return _clamp_to_fraction(mu,es,filling,T)
+
+
+def _clamp_to_fraction(mu,es,filling,T):
+    """mu, clamped to within max(20 T, 1e-12) of the level that holds the
+    fraction of a count len(es)*filling between two whole numbers of
+    states, see bdg_start; mu itself for a whole count. 20 T is half the
+    shell of scftk.superscf.ShellFilling"""
+    N = len(es)*filling
+    if abs(N-round(N))<1e-9 or N<=0. or N>=len(es): return mu
+    level = np.sort(es)[int(np.floor(N))] # the level that holds it
+    w = max(20.*(0. if T is None else T),1e-12)
+    return min(max(mu,level-w),level+w)
+
 
 def _occupations(es,T):
     """Occupations of the energies es at temperature T: a step at zero
@@ -630,12 +611,18 @@ def get_filling(h,T=None,**kwargs):
     T is the temperature of the count; None takes the one a
     self-consistent h was converged at (h.temperature), and a Hamiltonian
     not produced by a self-consistent loop is counted with a step at zero
-    energy"""
+    energy. A level the loop filled in part keeps the occupation the loop
+    gave it, at any T (temperaturetk.occupations), so a state converged
+    at filling 0.3 gives 0.3 also at T=0"""
     if h.check_mode("spinful_nambu"): # Nambu
         return get_filling_spinful_nambu(h,T=T,**kwargs)
     else:
         es = np.array(eigenvalues(h,**kwargs)) # eigenvalues
-        occ = _occupations(es,_filling_temperature(h,T)) # occupations
+        T = _filling_temperature(h,T)
+        from .temperaturetk.occupations import loop_occupations
+        ref = loop_occupations(h,T) # the occupations of the loop, if any
+        if ref is not None: occ = ref.occupations(es)
+        else: occ = _occupations(es,T) # occupations
         return float(np.sum(occ))/len(es) # return filling
 
 

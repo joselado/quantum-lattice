@@ -384,8 +384,8 @@ def diff_mf_vec(x0, x1):
     """Largest entry of |x0-x1|: the SCF residual max|step(x)-x| every
     solver in solve_scf compares with maxerror. It used to be the mean,
     which let fixed_point report converged=True with a residual ~8x
-    maxerror. (The numpy engine's diff_mf is a sum over directions of
-    per-direction means, a different measure again)"""
+    maxerror. (The numpy engine's diff_mf is the change per site, or per
+    stored entry of a sparse matrix, summed over directions)"""
     return float(jnp.max(jnp.abs(x0 - x1)))
 
 
@@ -1147,6 +1147,7 @@ def generic_densitydensity_jax(h0, mf=None, v=None, nk=8, fermi=0.0,
     h1 = h1.get_dense()
     h1.nk = nk
     h1.temperature = T # the smearing observables read it at
+    h1.filling = h1.filling_nk = None # set below at a held filling
     hop0 = hamiltonian2dict(h1)  # numpy dict, bare hoppings
     n = hop0[(0, 0, 0)].shape[0]
     dirs = sorted(v.keys())
@@ -1212,6 +1213,9 @@ def generic_densitydensity_jax(h0, mf=None, v=None, nk=8, fermi=0.0,
     # vjinteraction_jax.generic_vjinteraction_jax does the same
     if n_occ_total is not None:
         h_final.fermi = final_mu
+        # the filling the loop held, read back by the readouts
+        # (temperaturetk.occupations)
+        h_final.filling,h_final.filling_nk = filling,nk
     h_final.shift_fermi(-final_mu)
     etot = h_final.get_total_energy(nk=nk)
     if n_occ_total is not None:
@@ -1235,6 +1239,10 @@ def generic_densitydensity_jax(h0, mf=None, v=None, nk=8, fermi=0.0,
     scf.mu = final_mu
     scf.iterations = ite
     scf.residual = residual
+    from .convergence import record_charge, dm_charge, check_charge
+    record_charge(scf, dm_charge(dm_np), None if n_occ_total is None
+            else filling*n, T=T, nkpoints=int(ks.shape[0]), engine="jax")
+    check_charge(scf) # the convergence contract, scftk/convergence.py
     if verbose > 1:
         print("##################")
         print("Total energy", etot)

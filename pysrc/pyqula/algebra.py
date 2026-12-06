@@ -280,7 +280,7 @@ def rayleigh_ritz(m,vs):
 
 
 def partial_eigh(m,k,sigma=None,which="nearest",solver=None,
-        return_eigenvectors=True,v0=None,check=None):
+        return_eigenvectors=True,v0=None,check=None,eigh_prec=None):
     """The k eigenpairs of the Hermitian matrix m nearest to the shift
     sigma (which="nearest"), just "below" or "above" it, or the "lowest" or
     "highest" of the spectrum, with orthonormal eigenvectors as columns, in
@@ -289,7 +289,8 @@ def partial_eigh(m,k,sigma=None,which="nearest",solver=None,
     the completeness check that make degenerate levels come back whole"""
     from .algebratk import krylov
     return krylov.partial_eigh(m,k,sigma=sigma,which=which,solver=solver,
-            return_eigenvectors=return_eigenvectors,v0=v0,check=check)
+            return_eigenvectors=return_eigenvectors,v0=v0,check=check,
+            eigh_prec=eigh_prec)
 
 
 def smalleig(m,numw=10,evecs=False,e0=0.):
@@ -364,9 +365,7 @@ def sqrtm_rotated(M,positive=True):
 #            print("Matrix is not positive defined",print(evals[evals<0.]))
             evals[evals<0.] = 0.
     evecs = dagger(np.array(evecs)) # change of basis
-    m2 = np.array([[0.0j for i in evals] for j in evals]) # create matrix
-    for i in range(len(evals)):
-        m2[i,i] = np.sqrt(np.abs(evals[i])) # square root
+    m2 = np.diag(np.sqrt(np.abs(evals))).astype(np.complex128) # square root
     return (m2,evecs) # return matrix
 
 

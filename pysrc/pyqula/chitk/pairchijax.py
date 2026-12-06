@@ -57,7 +57,7 @@ import jax.numpy as jnp
 # the precision table and the padding quantum are the site-basis kernel's,
 # deliberately shared: chi_prec means the same thing on both routes, and a
 # second copy of either would be free to drift
-from .chijax import _chi_dtypes, PAIR_PAD_QUANTUM
+from .chijax import _chi_dtypes, PAIR_PAD_QUANTUM, _HI
 
 
 def band_pair_plan(e1,e2,f1,f2,fp1,delta,pair_pad=None):
@@ -112,7 +112,7 @@ def _chi_from_tensor(T,facs,dE,energies,delta,cdt):
     Td = T.conj().T
     def one_frequency(w):
         D = (facs/(dE - w + 1j*delta)).astype(cdt) # (G,)
-        return (T*D)@Td # (npair,npair)
+        return jnp.matmul(T*D,Td,precision=_HI) # (npair,npair)
     return jax.lax.map(one_frequency,energies) # (nw,npair,npair)
 
 
@@ -120,7 +120,7 @@ _chi_from_tensor_jit = jax.jit(_chi_from_tensor,static_argnums=(5,))
 
 
 def pair_chi0_kmesh_gpu(hks1,hks2,phases,iP,jP,energies,T,delta,
-                        pair_pad=None,chi_prec="single"):
+                        pair_pad=None,chi_prec="single",occupations=None):
     """Drop-in device replacement for chitk/pairchi.py's per-k loop over
     `_accumulate`: same (npair,npair,nomega) complex128 return value,
     already averaged over the mesh.
@@ -135,13 +135,18 @@ def pair_chi0_kmesh_gpu(hks1,hks2,phases,iP,jP,energies,T,delta,
     the pair plan and the energy denominators stay in double precision
     either way: they are cheap, and doing them in double keeps single
     precision's error at the rounding of the contraction rather than
-    compounding it with eigenvector error."""
+    compounding it with eigenvector error. occupations: None, or the
+    LoopOccupations of the mean-field loop (see pairchi.pair_chi0), which
+    corrects the host copies of the eigenvalues."""
     from .pairchi import _occupations, _fermi_derivative, pair_factors
     _,cdt = _chi_dtypes(chi_prec) # only the tensor and the GEMM are rounded
     es1k,wsk1 = jnp.linalg.eigh(jnp.asarray(hks1)) # batched over the mesh
     es2k,wsk2 = jnp.linalg.eigh(jnp.asarray(hks2))
     es1k_h = np.array(es1k) # occupations and pair selection are host-side
     es2k_h = np.array(es2k)
+    if occupations is not None: # the levels of the loop, see pair_chi0
+        es1k_h = occupations.energies(es1k_h,T)
+        es2k_h = occupations.energies(es2k_h,T)
     nk = np.shape(hks1)[0]
     nb = np.shape(hks1)[1]
     f1 = [_occupations(es1k_h[ik],T) for ik in range(nk)]

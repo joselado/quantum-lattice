@@ -30,10 +30,10 @@ modify_geometry = lambda x: interfacetk.modify_geometry(x,qtwrap)
 select_atoms_removal = lambda: common.select_atoms_removal(get_geometry)
 pickup_hamiltonian = lambda: common.pickup_hamiltonian(qtwrap,initialize,do_scf=True,solve=solve_scf)
 
-qtwrap.set_combobox("bands_color",operators.operator_list)
-qtwrap.set_combobox("fs_operator",operators.operator_list)
-qtwrap.set_combobox("operator_kdos",operators.operator_list)
-qtwrap.set_combobox("dos_operator",operators.operator_list)
+qtwrap.set_combobox("bands_color",common.OPERATOR_LIST)
+qtwrap.set_combobox("fs_operator",common.OPERATOR_LIST)
+qtwrap.set_combobox("operator_kdos",common.OPERATOR_LIST)
+qtwrap.set_combobox("dos_operator",common.OPERATOR_LIST)
 
 
 LATTICES = {
@@ -50,7 +50,7 @@ LATTICES = {
 
 from interfacetk import hamiltoniantype
 from interfacetk import latticeterms
-latticeterms.connect(qtwrap,lambda: getbox("lattice"),dimensionality=2) # hide honeycomb-only
+latticeterms.connect(qtwrap,lambda: getbox("lattice"),dimensionality=2,flat=True) # hide honeycomb-only
                                                          # terms (Haldane,
                                                          # Kane-Mele, valley)
                                                          # for other lattices

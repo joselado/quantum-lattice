@@ -396,7 +396,7 @@ def VJinteraction(h0, V1=0.0, V2=0.0, V3=0.0, U=0.0, Vr=None,
         integration="ed", scale=None, npol=None, ne=None, cores=None,
         kpm_prec=None, kpm_radius=None, use_jax=False, solver=None,
         gmres_tol=None, gmres_restart=None, kick_steps=None, rcut=None,
-        write=None, callback_mf=None):
+        write=None, callback_mf=None, load_mf=False):
     """Self-consistent mean field combining density-density interactions
     (U onsite Hubbard, V1/V2/V3/Vr neighbor-shell -- same convention as
     Vinteraction) with spin-spin exchange in a single SCF loop. rcut is
@@ -632,6 +632,9 @@ def VJinteraction(h0, V1=0.0, V2=0.0, V3=0.0, U=0.0, Vr=None,
     write is accepted so that every mean-field entry point takes it, as
     the spinless and KPM loops do (there it keeps the converged mean field
     out of MF.pkl); this loop writes no file whatever its value.
+    load_mf=True starts from an MF.pkl in the working directory, written
+    by one of those loops, when no mf is given and its shape fits; the
+    default False never reads it, as in the other loops.
 
     callback_mf, if given, is a function taking the mean-field dictionary
     {(n1,n2,n3): matrix} computed from the density matrix of one iteration
@@ -661,6 +664,10 @@ def VJinteraction(h0, V1=0.0, V2=0.0, V3=0.0, U=0.0, Vr=None,
                     "apply constraints (they need concrete numpy arrays each "
                     "iteration, incompatible with jax tracing); use the "
                     "default (numpy) engine instead")
+        if load_mf:
+            raise NotImplementedError("VJinteraction's use_jax=True cannot "
+                    "start from MF.pkl (load_mf=True); pass the mean field "
+                    "as mf= instead")
         if callback_mf is not None:
             raise NotImplementedError("VJinteraction's use_jax=True cannot "
                     "apply a callback_mf (it needs concrete numpy arrays "
@@ -748,6 +755,9 @@ def VJinteraction(h0, V1=0.0, V2=0.0, V3=0.0, U=0.0, Vr=None,
     if not h1.has_eh: # normal-state: fold density-density directly into vz
         vz = (MultiHopping(vz) + MultiHopping(vd)).get_dict()
         vd = None
+    if mf is None and load_mf: # MF.pkl of an earlier run, if it fits
+        from .densitydensity import load_cached_mf
+        mf = load_cached_mf(h1)
     scf = _run_anisotropic_scf(h1, vx, vy, vz, mf, filling, mu, mix, nk,
             maxerror, maxiter, T, verbose, constraints, vd=vd,
             vz_exchange=vz_exchange, vd_reference=vd_reference,
@@ -942,6 +952,27 @@ def _rot_dm(dd, R):
     return {k: np.conj(_block_rotate(np.conj(m), R)) for (k, m) in dd.items()}
 
 
+def _record_charge(scf, h, mu, filling, lagged, T, nk, engine):
+    """Record on scf the charge of the density matrix it returns, see
+    convergence.record_charge: from the trace moments of the last KPM
+    expansion when lagged read them, otherwise from the diagonal of
+    scf.dm when every electron entry of it was computed. A per-site
+    filling asks for its mean in total"""
+    from .convergence import (record_charge, dm_charge, has_full_diagonal,
+            mesh_size)
+    from .densitydensity import electron_dimension
+    nstates = electron_dimension(h)
+    count = getattr(lagged, "count", None)
+    if count is not None: charge, measure = count*nstates, "kpm"
+    elif has_full_diagonal(scf.dm, has_eh=h.has_eh):
+        charge, measure = dm_charge(scf.dm, has_eh=h.has_eh), "trace"
+    else: charge, measure = None, None
+    charge0 = None if mu is not None else float(np.mean(filling))*nstates
+    record_charge(scf, charge, charge0, T=T,
+            nkpoints=mesh_size(nk, h.dimensionality),
+            measure=measure, engine=engine)
+
+
 def _run_anisotropic_scf(h1, vx, vy, vz, mf, filling, mu, mix, nk,
         maxerror, maxiter, T, verbose, constraints, vd=None, vz_exchange=None,
         vd_reference=None, integration="ed", scale=None, npol=None, ne=None, cores=None,
@@ -1035,7 +1066,8 @@ def _run_anisotropic_scf(h1, vx, vy, vz, mf, filling, mu, mix, nk,
     scftk/sparsemeanfield.py), which needs no sparse_pairs, maps the
     entries into the Nambu basis itself, and so takes a Nambu h1."""
     from .densitydensity import (get_dm, get_mf, get_mf_normal, mix_mf,
-            diff_mf, update_hamiltonian, set_hoppings, hamiltonian2dict,
+            diff_mf, number_of_sites, update_hamiltonian, set_hoppings,
+            hamiltonian2dict,
             get_dc_energy, SCF, random_hermitian_guess)
     from .mfconstrains import obj2mf
     has_eh = h1.has_eh
@@ -1127,6 +1159,7 @@ def _run_anisotropic_scf(h1, vx, vy, vz, mf, filling, mu, mix, nk,
                 "default) for a per-site filling target")
     h1.nk = nk
     h1.temperature = T # the smearing observables read it at
+    h1.filling = h1.filling_nk = None # set after the loop at a held filling
     # union of the three exchange channels' bond directions (+ vd's, if
     # given): in general the neighbor-shell hopping-dict builder could
     # prune a channel's key set differently depending on which of its J's
@@ -1317,8 +1350,11 @@ def _run_anisotropic_scf(h1, vx, vy, vz, mf, filling, mu, mix, nk,
                     compressibility=lambda hh:
                     ultracell.normal_compressibility(hh, filling))
         else:
-            bdg_fermi = BdGFermiLevel(h1, filling,
-                    lambda hh, f: hh.get_fermi4filling(f, nk=hh.nk, T=T))
+            from ..spectrum import bdg_start # clamped to a fraction
+            search = lambda hh, f: hh.get_fermi4filling(f, nk=hh.nk, T=T)
+            bdg_fermi = BdGFermiLevel(h1, filling, search, T=T,
+                    start=lambda hh, f: bdg_start(search(hh, f), hh, f,
+                    nk=hh.nk, T=T))
 
     def callback_h(hh):
         if mu is None:
@@ -1625,14 +1661,33 @@ def _run_anisotropic_scf(h1, vx, vy, vz, mf, filling, mu, mix, nk,
             mf = guess(h0_ref, mode=mf)
         mf = obj2mf(mf)
         # a dense start would keep the sparse loop dense, and its
-        # convergence check averaged over n^2 entries (as_sparse)
+        # convergence check would read a dense matrix (as_sparse)
         if sparse_engine: mf = sparsemeanfield.as_sparse(mf)
 
     ite = 0
+    nsites_check = number_of_sites(h1) # the check is per site
+    from .densitydensity import electron_dimension
+    nstates = electron_dimension(h1) # electron states per cell
+
+    def kpm_charge_error():
+        """|N-N0| per cell of the last KPM density matrix, from the trace
+        of its expansion"""
+        return lagged.error*nstates
+
+    def paired_residual():
+        """The step of the offset of the paired chemical potential and
+        |N-N0| itself, held to tol together (BdGFermiLevel.charge_miss)"""
+        return max(bdg_fermi.residual, bdg_fermi.charge_miss(maxerror))
+    kpm_lagged = use_kpm and lagged is not None
+    if kpm_lagged:
+        from .densitydensity_kpm import (kpm_single, kpm_charge_stop,
+                KPM_CHARGE_PATIENCE)
+        single = kpm_single(kpm_prec)
+    misses = 0 # KPM stops with the field at rest and the charge off
     while True:
         scf = f(mf)
         mfnew = scf.mf
-        diff = diff_mf(mfnew, mf)
+        diff = diff_mf(mfnew, mf, nsites_check)
         if array_filling:
             # fold the per-site occupation residual into the same
             # convergence check as mf's own diff -- a converged-looking mf
@@ -1649,10 +1704,19 @@ def _run_anisotropic_scf(h1, vx, vy, vz, mf, filling, mu, mix, nk,
                     filling_arr - scf.local_occupation)))
             diff = max(diff, occ_err)
         if use_kpm and lagged is not None:
-            # the filling error of the lagged Fermi level, see LaggedFermi
-            diff = max(diff, lagged.error)
+            # the charge error of the lagged Fermi level, its filling error
+            # times the number of states, held to tol in total as in
+            # densitydensity_kpm (see LaggedFermi)
+            if diff >= maxerror: misses = 0 # the field moves again
+            elif single and kpm_charge_error() >= maxerror: # the field at
+                # rest and, in single precision,
+                misses += 1 # the charge off, in a row (KPM_CHARGE_PATIENCE)
+                if misses >= KPM_CHARGE_PATIENCE:
+                    kpm_charge_stop(scf, ite, kpm_charge_error(), single)
+                    break
+            diff = max(diff, kpm_charge_error())
         if bdg_fermi is not None: # the charge of the paired state
-            diff = max(diff, bdg_fermi.residual)
+            diff = max(diff, paired_residual())
         mf = mix_mf(mfnew, mf, mix=mix)
         if callback_mf is not None: mf = callback_mf(mf)
         if verbose > 0: print("ERROR in the SCF cycle", ite, diff)
@@ -1696,12 +1760,24 @@ def _run_anisotropic_scf(h1, vx, vy, vz, mf, filling, mu, mix, nk,
             elif bdg_fermi is not None:
                 # the last call moved the offset one more step, so its
                 # charge is checked again, as for the array filling above
-                if bdg_fermi.residual < maxerror:
+                if paired_residual() < maxerror:
                     scf.converged = True
                     break
             else:
-                scf.converged = True
-                break
+                # the KPM density matrix of the unmixed mean field took the
+                # Fermi level of the previous Hamiltonian; one more step on
+                # the same mean field takes that of this one, and a charge
+                # that still misses tol makes the loop go on, as in
+                # densitydensity_kpm.generic_densitydensity_kpm
+                if kpm_lagged and kpm_charge_error() > maxerror:
+                    scf = f(mfnew)
+                if not kpm_lagged or kpm_charge_error() < maxerror:
+                    scf.converged = True
+                    break
+                misses += 1
+                if misses >= KPM_CHARGE_PATIENCE:
+                    kpm_charge_stop(scf, ite, diff, single)
+                    break
         if maxiter is not None and ite >= maxiter:
             scf.converged = False
             print("No convergence has been reached in", maxiter, "iterations, stopping")
@@ -1710,9 +1786,16 @@ def _run_anisotropic_scf(h1, vx, vy, vz, mf, filling, mu, mix, nk,
     scf.iterations, scf.residual = ite, diff # as reached, for the error
     if bdg_fermi is not None: # the charge of the paired state, N-N0
         scf.charge_error = bdg_fermi.error
-        bdg_fermi.warn(maxerror, scf.converged)
+        scf.fermi_held = bdg_fermi.held # what held its offset, if any
         scf.shell = bdg_fermi.shell # its fill, fired, mu and correction
 
+    if mu is None and not array_filling and not has_eh and not use_ultracell \
+            and T is not None and T > 0.:
+        # the filling the loop held, read back by the readouts
+        # (temperaturetk.occupations), before scf.dm. The ultracell and a
+        # loop at T=0 keep the rounded count, so they hold no fraction
+        scf.hamiltonian.filling = filling
+        scf.hamiltonian.filling_nk = nk
     if use_sparse_dm and not use_kpm:
         # scf.dm is a public field (Vinteraction/SzSz/SxSx/SySy's SCF
         # objects always expose a fully dense one, via densitydensity.py's
@@ -1735,6 +1818,19 @@ def _run_anisotropic_scf(h1, vx, vy, vz, mf, filling, mu, mix, nk,
         # Vinteraction_kpm/densitydensity_kpm.py's scf.dm, which has the
         # same limitation for the same reason.
         scf.dm = get_dm(scf.hamiltonian, v_dirs, nk=nk, T=T, integration="ed")
+    _record_charge(scf, scf.hamiltonian, mu,
+            filling_arr if array_filling else filling,
+            lagged if use_kpm else None, T, nk,
+            "kpm" if use_kpm else "ultracell" if use_ultracell else
+            "paired" if bdg_fermi is not None else "exact")
+    # the convergence contract, see scftk/convergence.py: the charge of
+    # the returned density matrix is within tol of the requested one
+    from .convergence import check_charge
+    if bdg_fermi is not None:
+        check_charge(scf, bdg_fermi.cause(maxerror), bdg_fermi.held_message())
+    elif use_kpm and has_eh and mu is None: # the normal Fermi level
+        check_charge(scf, "kpm_nambu")
+    else: check_charge(scf)
 
     # total energy: sum of occupied energies plus the double-counting
     # correction for each of the three (independently-rotated) exchange

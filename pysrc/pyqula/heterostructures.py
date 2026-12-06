@@ -152,11 +152,18 @@ class Heterostructure():
        get_tmatrix) is made to mean exactly what the attribute means.
        The copy is shallow: nothing downstream mutates the leads, and a
        deepcopy of them would cost more than the calculation it
-       precedes."""
+       precedes. So the copy shares its blocks, Hl, Hr, and for a 2D
+       junction central_hamiltonians and build_kwargs, with this junction,
+       and an in-place edit of them reaches both; use copy() to edit."""
        from copy import copy
        out = copy(self) # shallow, the matrices are shared
        out.delta = delta # the only thing that changes
        return out
+    def generate(self,k):
+       """The 1D junction at the momentum k along the interface, for a 2D
+       junction, with the broadening and the coupling of this one"""
+       from .transporttk.builder import junction_at_k
+       return junction_at_k(self,k)
     def set_coupling(self,c):
        """Scale the coupling between the leads and the central part by c,
        the coupling of get_kappa. It is recorded, and get_kappa uses it
@@ -215,9 +222,13 @@ class Heterostructure():
     def get_dc_current(self,voltage,**kwargs):
         """Floquet-Keldysh DC current (MAR/AC-Josephson) at a given bias
         voltage, following San-Jose, Cayao, Prada, Aguado, NJP 15, 075019
-        (2013) (arXiv:1301.4408). Only supports a heterostructure with no
-        explicit central region (heterostructures.build(h1,h2), the two
-        leads directly weak-linked via set_coupling)"""
+        (2013) (arXiv:1301.4408). The leads are one-dimensional and in the
+        Nambu basis; a junction with an explicit central region is solved
+        by the dense Floquet inversion, and one without by the faster
+        chain of keldyshtk/current.py. The current is the charge leaving
+        the left side through the biased bond, the one next to the right
+        lead, so with a superconducting central cell under a normal left
+        lead it includes what the pairing of that cell takes"""
         from .keldysh import dc_current
         return dc_current(self,voltage,**kwargs)
     def get_iv_curve(self,voltages,**kwargs):
@@ -436,7 +447,15 @@ def create_leads_and_central_list(h_right,h_left,list_h_central,
     h_right = h_right.get_no_multicell()
     h_left = h_left.get_no_multicell()
     list_h_central = [h.get_no_multicell() for h in list_h_central]
-    if len(list_h_central)==1: # only one central part
+    # a central Hamiltonian bigger than the lead cell (a supercell) is cut
+    # into slices of the lead cell, so the recursive sweep over the slices
+    # costs L*n^3 where one dense block of the whole supercell costs (L*n)^3.
+    # Explicit couplings to the leads are matrices of the size of the
+    # central region, so with them the region stays one block, as before
+    from .transporttk import slicing
+    sliced = (right_coupling is None and left_coupling is None and
+              slicing.needs_slicing(h_right,h_left,list_h_central))
+    if len(list_h_central)==1 and not sliced: # only one central part
       ht = create_leads_and_central(h_right,h_left,list_h_central[0])
       # the couplings to the leads, as in the case of several cells below
       # (coupling only joins two central cells, so it plays no role here)
@@ -460,17 +479,21 @@ def create_leads_and_central_list(h_right,h_left,list_h_central,
     from scipy.sparse import csc_matrix,bmat
     z = csc_matrix(h_right.intra*0.0j) # zero matrix
     num_central = len(list_h_central) # length of the central hamiltonian
-    # create list of lists for the central part
-    hc = [[None for i in range(num_central)] for j in range(num_central)]
-    # create elements of the central hamiltonian
-    for i in range(num_central):  # intra term of the central blocks
-      hc[i][i] = list_h_central[i].intra.copy()  # intra term of the iesim
-    for i in range(num_central-1):  # intra term of the central blocks
-      tr = list_h_central[i].inter + list_h_central[i+1].inter
-      tr = tr/2.*coupling(i,i+1)   # mean value of the hoppings
-      hc[i][i+1] = tr # inter term of the iesim
-      hc[i+1][i] = dagger(tr) # inter term of the iesim
-  
+    if sliced: # supercells, cut into slices of the lead cell
+      hc = slicing.slice_central(h_right,h_left,list_h_central,
+                                 coupling=coupling)
+    else: # every central Hamiltonian has the dimension of the lead cell
+      # create list of lists for the central part
+      hc = [[None]*num_central for j in range(num_central)]
+      # create elements of the central hamiltonian
+      for i in range(num_central):  # intra term of the central blocks
+        hc[i][i] = list_h_central[i].intra.copy()  # intra term of the iesim
+      for i in range(num_central-1):  # intra term of the central blocks
+        tr = list_h_central[i].inter + list_h_central[i+1].inter
+        tr = tr/2.*coupling(i,i+1)   # mean value of the hoppings
+        hc[i][i+1] = tr # inter term of the iesim
+        hc[i+1][i] = dagger(tr) # inter term of the iesim
+
     # hoppings to the leads
     tcr = h_right.inter.copy()    # this is a matrix
     tcl = dagger(h_left.inter).copy()   # this is a matrix

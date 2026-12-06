@@ -157,7 +157,7 @@ signals = common.wire_standard_signals(qtwrap,pickup_hamiltonian,extra={
 })
 
 common.initialize(qtwrap) # initialize
-qtwrap.set_combobox("dos_operator",operators.operator_list)
+qtwrap.set_combobox("dos_operator",common.OPERATOR_LIST)
 
 inipath = os.getcwd() # get the initial directory, before common.finalize_page()'s create_folder() chdirs away
 common.finalize_page(qtwrap,window,signals,inipath)

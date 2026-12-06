@@ -22,7 +22,7 @@ from interfacetk import codeview
 from interfacetk.ql_interface import * # import all the libraries needed
 from interfacetk import common # common routines for all the geometries
 common.initialize(qtwrap) # several initilizations
-qtwrap.set_combobox("dos_operator",operators.operator_list)
+qtwrap.set_combobox("dos_operator",common.OPERATOR_LIST)
 
 from interfacetk import interfacetk
 select_atoms_removal = lambda: common.select_atoms_removal(get_geometry)

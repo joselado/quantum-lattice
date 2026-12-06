@@ -61,7 +61,8 @@ def dos0d_kpm(h,use_kpm=True,scale=10,npol=100,ntries=100,fun=None,write=None):
   if not use_kpm: # only using KPM
     raise ValueError("dos0d_kpm only implements the KPM, so use_kpm cannot be "
             "switched off")
-  h.turn_sparse() # turn the hamiltonian sparse
+  if not h.is_sparse: # KPM is always sparse, on a copy: the Hamiltonian
+      h = h.copy() ; h.turn_sparse() # of the caller is left as it was
   mus = np.array([0.0j for i in range(2*npol)]) # initialize polynomials
   mus = kpm.random_trace(h.intra/scale,ntries=ntries,n=npol,fun=fun)
   kpm.check_scale(mus,scale)
@@ -76,7 +77,8 @@ def dos0d_sites(h,sites=[0],scale=10.,npol=500,ewindow=None,refine_e=1.0,write=N
   write = filewrite.resolve(write,True) # the call, else the global switch
   if h.dimensionality!=0: # only for 1d
     raise ValueError("dos0d_sites is only for 0d Hamiltonians")
-  h.turn_sparse() # turn the hamiltonian sparse
+  if not h.is_sparse: # KPM is always sparse, on a copy: the Hamiltonian
+      h = h.copy() ; h.turn_sparse() # of the caller is left as it was
   mus = np.array([0.0j for i in range(2*npol)]) # initialize polynomials
   hk = h.intra # hamiltonian
   for isite in sites:
@@ -118,7 +120,8 @@ def dos1d_sites(h,sites=[0],scale=10.,nk=100,npol=100,verbose=False,ewindow=None
   if h.dimensionality!=1: # only for 1d
     raise ValueError("dos1d_sites is only for 1d Hamiltonians")
   ks = np.linspace(0.,1.,nk,endpoint=False) # number of kpoints
-  h.turn_sparse() # turn the hamiltonian sparse
+  if not h.is_sparse: # KPM is always sparse, on a copy: the Hamiltonian
+      h = h.copy() ; h.turn_sparse() # of the caller is left as it was
   hkgen = h.get_hk_gen() # get generator
   mus = np.array([0.0j for i in range(2*npol)]) # initialize polynomials
   for k in ks: # loop over kpoints
@@ -400,13 +403,30 @@ def convolve(x,y,delta=None):
 
 
 @keywords.renamed_keywords(info='verbose')
+def default_kpm_nk(h,base=100):
+    """The default k-mesh of a KPM route, points per direction: base for a
+    cell of up to 4 sites, and for a larger cell the same density of
+    k-points per site, ceil(base (4/N)^(1/d)) for N sites in d dimensions,
+    since a supercell of N primitive cells folds N of their k-points onto
+    each of its own. With base=100, the KPM DOS, an 1800-site cell in 2D
+    gets 5 (25 k-points instead of 10000). A choice of the maintainer,
+    5 December 2026, for the KPM DOS and the KPM LDOS"""
+    n = len(h.geometry.r) # number of sites
+    d = h.dimensionality
+    if n<=4 or d==0: return base
+    return int(np.ceil(base*(4./n)**(1./d)))
+
+
 def dos_kpm(h,scale=10.0,ewindow=4.0,ne=10000,
-        delta=0.01,nk=100,operator=None,
+        delta=0.01,nk=None,operator=None,
         random=True,energies=None,verbose=False,write=None,
         **kwargs):
   """Density of states from a stochastic Chebyshev expansion, averaged
   over an nk k-mesh (random k-points if random=True), optionally projected
   onto a projector operator.
+
+  nk: k-points per direction. None is 100 for a cell of up to 4 sites, and
+  the same density of k-points per site for a larger cell (default_kpm_nk)
 
   delta: energy resolution, the half width at half maximum of the peak a
   single level gives, as the Lorentzian of mode="ED" (see
@@ -432,7 +452,14 @@ def dos_kpm(h,scale=10.0,ewindow=4.0,ne=10000,
       emax = np.max(np.abs(energies)) # largest energy asked for
       if scale<emax: scale = emax*2 # redefine
       ne = len(energies) # one value per energy asked for
+  if not h.is_sparse: # KPM is always sparse, a choice of the maintainer:
+      # the moments act on a sparse matrix (kpm.random_trace), so the Bloch
+      # matrix is built sparse, rather than dense at every k-point and then
+      # sparse again. For an 1800-site supercell the dense build was half of
+      # a 44 minute default call
+      h = h.copy() ; h.turn_sparse()
   hkgen = h.get_hk_gen() # get generator
+  if nk is None: nk = default_kpm_nk(h)
   ks = kmesh(h.dimensionality,nk=nk) # klist
   if random: ks = [np.random.random(3) for k in ks]
   from .kpmtk.kernels import jackson_npol
@@ -657,6 +684,9 @@ def surface_dos(h,energies=None,klist=None,delta=0.01,
                 +str(operator)+" is not implemented")
     from .kdos import get_surface_operator
     op = get_surface_operator(h,operator) # projection matrix, once
+    if h.dimensionality==2:
+        from .htk.kchain import prepare_kchain
+        prepared = prepare_kchain(h) # once for every k-point and energy
     def sdos(energy):
         if h.dimensionality==1:
             gs,sf = green.green_renormalization(h.intra,h.inter,
@@ -666,7 +696,7 @@ def surface_dos(h,energies=None,klist=None,delta=0.01,
             out = 0.0
             for k in klist: # loop over kpoints
                 gs,sf = green.green_kchain(h,k=k,energy=energy,delta=delta,
-                         only_bulk=False) # surface green function
+                         only_bulk=False,prepared=prepared) # surface green function
                 out += -np.trace(sf@op).imag
             return out/len(klist)
         else:

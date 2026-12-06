@@ -112,7 +112,14 @@ see "Adding a mode" below). For everyone else, only buttons whose behavior diffe
 **`latticeterms.connect()` (term hiding + operator-menu filtering) +
 lattice family.** Every Hamiltonian mode calls it, each passing the
 `dimensionality` of the Hamiltonian it builds (Berry operators are 2d-only,
-bulk/surface projectors up to 2d). Most pass `lambda: getbox("lattice")`;
+bulk/surface projectors up to 2d). The bulk/surface projectors also need
+extent across the bulk/edge direction (y in 1d, z in 2d), so a page whose
+geometry can be flat passes `flat=`: `True` for `2d`, `tmdc`,
+`impurity_embedding` and `spinspiral` (monolayers and chains only), a
+callable for `1d` (the Chain and Bichain lattices), `multilayergraphene`
+(one layer) and `2dslab` (builds the film and checks its z extent, with
+`watch=["thickness"]`, and so calls `connect()` after `get_geometry()` is
+defined). Most pass `lambda: getbox("lattice")`;
 `multilayergraphene` passes a constant `lambda: "Honeycomb"`, since its own
 `lattice` combobox is a stacking code (`"ABA"`, ...) rather than a
 lattice-family name. `impurity_embedding`/`ribbon_embedding` call it for
@@ -510,10 +517,13 @@ modes call into):
   original order (an item that comes back returns to its place, not the
   end) and remembers the last pick made by anything but itself, restoring
   it as soon as it is offered again. Matching is case-insensitive, so a
-  Designer "Valley" and pyqula's "valley" are one item. Rules take a
-  `Context(lattice_name, hamiltonian_type, dimensionality)`; `connect()`'s
+  Designer "Valley" and `common.OPERATOR_LIST`'s "valley" are one item.
+  `common.OPERATOR_LIST` is the full operator list the modes fill their
+  operator menus with; it used to be pyqula's `operators.operator_list`,
+  which upstream removed. Rules take a
+  `Context(lattice_name, hamiltonian_type, dimensionality, flat)`; `connect()`'s
   optional arguments (`dimensionality`, `hamiltonian_type`,
-  `restrict_widgets`, `exclude_items`, `watch`) are documented in its
+  `restrict_widgets`, `exclude_items`, `watch`, `flat`) are documented in its
   docstring and used per mode as the "Per-mode organization map" lists.
   `tests/test_operator_menus.py` resolves every offered operator on each
   cheap page's built Hamiltonian, per Hamiltonian type - add a new operator

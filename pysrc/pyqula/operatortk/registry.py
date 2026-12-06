@@ -20,7 +20,7 @@ def _operators():
     """
     global _registry
     if _registry is not None: return _registry
-    from . import operators
+    from .. import operators
     reg = {
       "berry": lambda h,**kw: operators.get_berry(h,**kw),
       "site": lambda h,**kw: operators.get_site(h,**kw),
@@ -60,7 +60,8 @@ def _operators():
       "valley_y": lambda h,**kw: operators.get_valley_tauy(h,**kw),
       "valley_upper": lambda h,**kw: operators.get_valley_layer(h,n=-1),
       "valley_lower": lambda h,**kw: operators.get_valley_layer(h,n=0),
-      "ipr": lambda h,**kw: operators.ipr,
+      # sum |w|^4 times w depends on the state: not linear
+      "ipr": lambda h,**kw: operators.get_ipr(h),
       "potential": lambda h,**kw: operators.get_potential(h,**kw),
       # magnetization: the spin operator restricted to the electron sector
       "mx": lambda h,**kw: h.get_operator("sx")@h.get_operator("electron"),
@@ -91,23 +92,42 @@ _aliases = {
 
 
 def _mass(h,**kwargs):
-    from .mass import mass_operator
+    from ..mass import mass_operator
     return mass_operator(h,**kwargs)
 
 
 def _ldos(h,**kwargs):
-    from . import ldos
+    from .. import ldos
     return ldos.ldos_projector(h,**kwargs)
 
 
 def _unfold(h,**kwargs):
-    from .unfolding import bloch_projector
+    from ..unfolding import bloch_projector
     return bloch_projector(h,**kwargs)
 
 
 def _singlet(h):
-    from .sctk.operator import real_singlet
+    from ..sctk.operator import real_singlet
     return real_singlet(h)
+
+
+def _check_dimension(h,op,m):
+    """Return op, after checking that the matrix m it acts with has the
+    dimension of the Hamiltonian h. An operator built before
+    h.turn_spinful() or h.setup_nambu_spinor() keeps the old dimension,
+    and used to fail far away with a bare matmul dimension mismatch"""
+    intra = getattr(h,"intra",None)
+    if m is None or intra is None: return op # a function: nothing to check
+    n = intra.shape[0]
+    if tuple(m.shape)!=(n,n):
+        raise ValueError("the operator is a "+str(m.shape[0])+"x"+
+            str(m.shape[1])+" matrix, but the Hamiltonian has dimension "+
+            str(n)+" (has_spin="+str(h.has_spin)+", has_eh="+str(h.has_eh)+
+            "); an operator built before h.turn_spinful() or "
+            "h.setup_nambu_spinor() keeps the dimension of the Hamiltonian "
+            "it was built from, so build it again from the Hamiltonian as "
+            "it is now")
+    return op
 
 
 def get_operator_names():
@@ -117,24 +137,34 @@ def get_operator_names():
 
 def get_operator(self,name,**kwargs):
       """Return the conventional operator"""
-      from . import operators
-      from . import potentials
-      from .hamiltonians import Hamiltonian
-      if type(name) is operators.Operator: return name # return operator
+      from .. import operators
+      from .. import potentials
+      from ..hamiltonians import Hamiltonian
+      if type(name) is operators.Operator: # return operator
+          return _check_dimension(self,name,name.matrix)
       if isinstance(name, Hamiltonian): # if input is an operator
+          _check_dimension(self,name,name.intra)
           return operators.Operator(name) # return operator
       if type(name) is potentials.Potential or callable(name):
           out = self.copy()*0. # initialize
-          out.add_onsite(name) # add onsite
+          try: out.add_onsite(name) # a function of the position
+          except Exception as e:
+              raise TypeError("a function passed as an operator is read as "
+                  "a function of the position, the onsite value at r, and "
+                  "calling it on the positions failed ("+type(e).__name__+
+                  ": "+str(e)+"); a function that acts on a wavefunction, "
+                  "f(w,k), has to be wrapped as operators.Operator(f)"
+                  ) from e
           return operators.Operator(out.intra,linear=True) # return operator
-      from . import algebra
-      if algebra.ismatrix(name): return operators.Operator(name) # raw matrix
+      from .. import algebra
+      if algebra.ismatrix(name): # raw matrix
+          return operators.Operator(_check_dimension(self,name,name))
       if name is None: return None # return operator
       if name=="None": return None
       reg = _operators() # registry of named operators
       if name in reg: return reg[name](self,**kwargs) # build it
       if self.has_kondo: # heavy-fermion operators are named elsewhere
-          from .specialhamiltoniantk import heavyfermion
+          from ..specialhamiltoniantk import heavyfermion
           return heavyfermion.get_operator(self,name,**kwargs)
       raise ValueError("unknown operator "+str(name)+
               "; get_operator accepts an Operator, a Hamiltonian, a "

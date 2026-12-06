@@ -31,7 +31,7 @@ modify_geometry = lambda x: interfacetk.modify_geometry(x,qtwrap)
 select_atoms_removal = lambda: common.select_atoms_removal(get_geometry,script="ql-remove-atoms-geometry-3d")
 pickup_hamiltonian = lambda: common.pickup_hamiltonian(qtwrap,initialize,do_scf=True,solve=solve_scf)
 
-qtwrap.set_combobox("dos_operator",operators.operator_list)
+qtwrap.set_combobox("dos_operator",common.OPERATOR_LIST)
 
 
 LATTICES = {
@@ -43,10 +43,6 @@ LATTICES = {
 
 from interfacetk import hamiltoniantype
 from interfacetk import latticeterms
-latticeterms.connect(qtwrap,lambda: getbox("lattice"),dimensionality=2) # hide honeycomb-only
-                                                         # terms (Haldane,
-                                                         # Kane-Mele, valley)
-                                                         # for other lattices
 
 def get_geometry(modify=True):
   """ Create a 0d island"""
@@ -59,6 +55,18 @@ def get_geometry(modify=True):
   g.center()
   if modify: g = modify_geometry(g) # modify the geometry
   return g
+
+
+# hide honeycomb-only terms (Haldane, Kane-Mele, valley) for other lattices,
+# after get_geometry() is defined, since _flat_film() builds the film
+def _flat_film():
+  """True if the film has no extent in z (one layer of a lattice with one
+  site per cell along z), where pyqula refuses the Bulk/Surface operators"""
+  try: g = get_geometry(modify=False)
+  except Exception: return False # a half-typed thickness: keep the items
+  return np.ptp(np.array(g.r)[:,2])<1e-6
+latticeterms.connect(qtwrap,lambda: getbox("lattice"),dimensionality=2,
+    flat=_flat_film,watch=["thickness"])
 
 
 

@@ -31,11 +31,15 @@ from .quadrature import adaptive_quad_batch
 # site agrees to within an O(ht.delta) artifact that converges away linearly
 # with the broadening (9.4e-2 -> 9.5e-3 -> 9.5e-4 relative as ht.delta goes
 # 1e-3 -> 1e-4 -> 1e-5, at transparency 0.1, converged in nmax and in both
-# sides' quadrature). The reported signature is reproduced -- exactly, and
-# only -- by detuning the central site as `hc.intra + eps*identity` instead
-# of `eps*tauz`: that is not particle-hole symmetric, so it is not a BdG
-# Hamiltonian and the BTK/scattering-matrix reference formula it was being
-# compared against does not apply to it (3.6% at transparency 1.0, 9.6% at
+# sides' quadrature; most of it was the empty bath of the comment
+# _sink_lesser below, then the bath on the central blocks, a third
+# terminal: with the bath on the two lead cells only, against the static
+# reference at delta=1e-8, it is 1.9e-3 -> 1.9e-4). The reported
+# signature is reproduced -- exactly, and only -- by detuning the central
+# site as `hc.intra + eps*identity` instead of `eps*tauz`: that is not
+# particle-hole symmetric, so it is not a BdG Hamiltonian, and the
+# BTK/scattering-matrix reference formula it was being compared against
+# does not apply to it (3.6% at transparency 1.0, 9.6% at
 # 0.6, 31% at 0.3, 98% at 0.1 -- the "few percent growing at low
 # transparency" shape). Detuning it correctly, with tauz or with pyqula's
 # own Hamiltonian.shift_fermi, agrees. See tests/keldysh/
@@ -59,6 +63,41 @@ from .quadrature import adaptive_quad_batch
 # an O(ns^3) dense inversion. Both the chain decomposition and the RGF
 # sweep were validated against the dense construction to machine precision
 # before being wired in here (see the PR/commit description).
+#
+# _sink_lesser: the broadening of the Floquet sites. Every site of the
+# Floquet problem, a block at a sideband of energy e, carries (e+i*delta)
+# in its inverse Green's function, on top of the self-energies of the
+# leads. That i*delta is a retarded self-energy -i*delta, a bath coupled
+# to the site. Until 30 November 2026 it had no lesser part, so it was a
+# bath with no particles in it: occupied states leaked into it and the
+# current read at the left lead took that leak, at O(delta) per occupied
+# sideband. An insulating junction biased in its gap carried a current
+# of order delta against the bias, -1.1e-4 at V=+0.3 and delta=1e-4, and
+# the current of a normal junction changed with nmax although only one
+# sideband pair has different occupations. Now the bath has the lesser
+# part 2i*delta*f(e) of an equilibrium bath at the energy of the site, in
+# the gauge where the leads are at zero chemical potential: the
+# retarded Green's function does not change, the insulator carries
+# O(delta^2) with the sign of the bias, and a normal junction no longer
+# depends on nmax. See future_development/bug_audit_11.md.
+#
+# The bath belongs on the two lead cells only. On a central block, which
+# sits at the potential of the left lead, it is a third terminal at that
+# potential, whose error grows as delta/c with the coupling c of the
+# contacts: a dot at c=0.02 read at the biased bond was off by +4.9e-2 at
+# delta=1e-3 with the bath on every block, and by -1.0e-3 with the bath on
+# the lead cells only. So the dense inversion puts no broadening at all on
+# the central blocks, neither i*delta nor its lesser part, as the S-matrix
+# path of a LocalProbe does. Only a regulator i*_CENTRAL_REGULATOR stays
+# there, with no lesser part, so that a central state coupled to nothing
+# is not singular where a quasienergy lands on its level: its retarded
+# Green's function is then 1/(i*1e-12), and it carries no current, since
+# no lesser self-energy reaches it. On a state coupled to the leads it is
+# an empty bath of rate 1e-12, and it moves the current by about 1e-12
+# over the width the leads give the state. The current is read at
+# the biased bond (_weak_link_terms_jit), and the bath of block 0 is one of
+# the two terms that move the read of the left lead there.
+_CENTRAL_REGULATOR = 1e-12
 
 
 def _fermi_scalar(e, temperature=0.):
@@ -113,9 +152,11 @@ def _prepare_system_localprobe(lp):
     being probed (`lp.i` of `lp.H`), and the AC-carrying bond is the
     probe-sample tunneling link scaled by the transparency `lp.T` -- the
     same raw Hamiltonian block structure `localprobe.get_central_gmatrix`
-    dresses with self-energies for the smatrix method, at the bare energy:
-    that block carries no i*delta of its own, the only broadenings being
-    the probe lead's delta and the sample's bulk_delta in the selfenergies."""
+    dresses with self-energies for the smatrix method. Unlike the smatrix
+    path, the Floquet sites of both blocks carry the i*delta of every
+    Floquet site, with its lesser part (the comment _sink_lesser at the
+    top of this module), on top of the probe lead's delta and the
+    sample's bulk_delta in the selfenergies."""
     from ..htk.extract import local_hamiltonian
     from ..transporttk.localprobe import get_intra
     oi = algebra.todense(local_hamiltonian(lp.H, get_intra(lp.H), i=lp.i))
@@ -320,7 +361,9 @@ def _assemble_chain_jit(es, sigR0, sigR1, hii0, hii1, ve, vhd, delta,
         else:
             f = 1.0/(1.0+np.exp(e/temperature))
         sl = -f*(sig_r - sig_r_dag)
-        SigLess[k] = sl
+        # the i*delta of Es is a bath at the occupation of the site, so
+        # it has the lesser part 2i*delta*f too (see _sink_lesser)
+        SigLess[k] = sl + (2j*delta*f)*iden
         if is_block0:
             sigL_less[k] = sl
             sigL_a[k] = sig_r_dag
@@ -517,7 +560,8 @@ def _floquet_green_functions(ht, voltage, quasienergy, nmax, delta,
 def _dense_floquet_integrand(ht, voltage, quasienergies, nmax, tauz, delta,
                               temperature, cache, system,
                               selfenergy_qtci=None):
-    """Integrand of the same current trace as `current_integrand`, for a
+    """Integrand of the same current as `current_integrand`, the charge
+    leaving the left side through the biased bond, for a
     junction WITH an explicit central region (three or more blocks), where
     the two-chain decomposition the fast path relies on does not apply: with
     more than one spatial bond, the static bonds keep two blocks at the SAME
@@ -558,43 +602,60 @@ def _dense_floquet_integrand(ht, voltage, quasienergies, nmax, tauz, delta,
     sigR1 = _batch_selfenergy(ht, es_flat, 1, delta, cache,
                               selfenergy_qtci=selfenergy_qtci).reshape(nq, ns, dim, dim)
     iden = np.eye(ntot, dtype=np.complex128)
-    # Block 0 (left lead cell) occupies the first ns*dim rows/columns, one
-    # dim-sized diagonal block per sideband -- the only place Sigma_L is
-    # nonzero, so the current trace only ever needs those sub-blocks.
+    # Block 0 (left lead cell) occupies the first ns*dim rows/columns and
+    # block nb-1 (right lead cell) the last, one dim-sized diagonal block
+    # per sideband, where the self-energies of the leads sit. The current
+    # is read at the biased bond, between the rows sL of block nb-2 and sR
+    # of block nb-1, see _weak_link_terms_jit.
     off0 = np.arange(ns)*dim
     offR = ((nb-1)*ns + np.arange(ns))*dim
+    sL = slice((nb-2)*ns*dim, (nb-1)*ns*dim)
+    sR = slice((nb-1)*ns*dim, nb*ns*dim)
+    tauzs = np.kron(np.eye(ns), tauz)
+    # the rows of the central blocks, between the two lead cells
+    central = np.arange(ns*dim, (nb-1)*ns*dim)
     out = np.empty(nq, dtype=np.float64)
     for iq in range(nq):
-        A = (quasienergies[iq]+1j*delta)*iden - H
+        # the central blocks carry no broadening, only a regulator with no
+        # lesser part: see _sink_lesser
+        A = quasienergies[iq]*iden - H
+        A[central, central] += 1j*_CENTRAL_REGULATOR
         SigLess = np.zeros((ntot, ntot), dtype=np.complex128)
-        sigL_less = np.empty((ns, dim, dim), dtype=np.complex128)
-        sigL_a = np.empty((ns, dim, dim), dtype=np.complex128)
         for isb in range(ns):
             e = es2d[iq, isb]
             sl, sr = sigR0[iq, isb], sigR1[iq, isb]
             a, b = off0[isb], offR[isb]
+            # the two lead cells carry the bath i*delta with its lesser
+            # part 2i*delta*f(e), as in the chain kernels (_sink_lesser)
+            fd = 2j*delta*_fermi_scalar(e, temperature)
+            for o in (a, b):
+                A[o:o+dim, o:o+dim] += 1j*delta*np.eye(dim)
+                SigLess[o:o+dim, o:o+dim] += fd*np.eye(dim)
             A[a:a+dim, a:a+dim] -= sl
             A[b:b+dim, b:b+dim] -= sr
             sl_less = lesser_from_retarded(sl, e, temperature=temperature)
             sr_less = lesser_from_retarded(sr, e, temperature=temperature)
             SigLess[a:a+dim, a:a+dim] += sl_less
             SigLess[b:b+dim, b:b+dim] += sr_less
-            sigL_less[isb] = sl_less
-            sigL_a[isb] = dagger(sl)
         Gr = np.linalg.inv(A)
         Gless = Gr@SigLess@dagger(Gr)
-        Gr00 = np.array([Gr[a:a+dim, a:a+dim] for a in off0])
-        Gless00 = np.array([Gless[a:a+dim, a:a+dim] for a in off0])
-        out[iq] = _integrand_trace_sum_jit(Gr00, sigL_less, Gless00,
-                                            sigL_a, tauz).real
+        # the charge leaving the left side through the biased bond, Re
+        # Tr{tauz H_LR G^<_RL}, which is half of Tr{tauz (H_LR G^<_RL -
+        # G^<_LR H_RL)} since G^< is anti-Hermitian
+        out[iq] = np.trace(tauzs@(H[sL, sR]@Gless[sR, sL])).real
     return out
 
 
 def current_integrand(ht, voltage, quasienergy, nmax, tauz,
                        delta=1e-6, temperature=0., cache=None, system=None,
                        selfenergy_qtci=None, chain_consts=None):
-    """Integrand Re Tr{[G^r Sigma_L^< + G^< Sigma_L^a] tauz} of the paper's
-    Eq. for I_dc, at a fixed quasienergy. `tauz` is the electron/hole
+    """Integrand of the DC current at a fixed quasienergy: the charge
+    leaving the left side through the biased bond, Re Tr{tauz H_LR
+    G^<_RL} summed over the sidebands. For the chain it is the paper's Re
+    Tr{[G^r Sigma_L^< + G^< Sigma_L^a] tauz}, read at the left lead, plus
+    the bath and the pairing terms of block 0 (_weak_link_terms_jit),
+    which move it to the bond; with a superconducting left lead the read
+    at the lead alone misses what the pairing of block 0 takes. `tauz` is the electron/hole
     grading operator matching the left lead's unit-cell dimension.
     `system` is the precomputed `_prepare_system(ht)` tuple, see
     `_floquet_green_functions`; computed on demand if not given (e.g. for
@@ -616,10 +677,17 @@ def current_integrand(ht, voltage, quasienergy, nmax, tauz,
         return float(_dense_floquet_integrand(
             ht, voltage, np.array([quasienergy]), nmax, tauz, delta,
             temperature, cache, system, selfenergy_qtci=selfenergy_qtci)[0])
+    if chain_consts is None:
+        chain_consts = _prepare_chain_consts(system)
     Gr00, Gless00, sigL_less, sigL_a, dim, ns = _floquet_green_functions(
         ht, voltage, quasienergy, nmax, delta, temperature, cache, system,
         selfenergy_qtci=selfenergy_qtci, chain_consts=chain_consts)
-    return _integrand_trace_sum_jit(Gr00, sigL_less, Gless00, sigL_a, tauz).real
+    es = quasienergy + (np.arange(ns)-nmax)*voltage
+    lead = _integrand_trace_sum_jit(Gr00, sigL_less, Gless00, sigL_a, tauz).real
+    # from the left lead to the biased bond, see _weak_link_terms_jit
+    return lead + _weak_link_terms_jit(Gr00[None], Gless00[None],
+            es[None, :], chain_consts[2], tauz, float(delta),
+            float(temperature))[0]
 
 
 @jit(nopython=True, cache=True)
@@ -641,6 +709,48 @@ def _integrand_trace_sum_jit(Gr00, sigL_less, Gless00, sigL_a, tauz):
             tr += MT[d, d]
         total += tr
     return total
+
+
+@jit(nopython=True, parallel=True, cache=True)
+def _weak_link_terms_jit(Gr00, Gless00, es2d, hii0, tauz, delta, temperature):
+    """(nq,) the terms that turn the integrand read at the left lead,
+    _integrand_trace_sum_jit, into the charge leaving the left side through
+    the biased bond, for the chain of a two-block junction. Gr00 and
+    Gless00 are (nq,ns,dim,dim), the block-0 diagonals at every sideband,
+    es2d (nq,ns) their energies, hii0 the onsite matrix of block 0. Per
+    sideband, with f the Fermi function of the chain kernels,
+      Re Tr{[2i delta f(e) G^r_00 + i delta G^<_00] tauz}
+    is the bath of block 0 (_sink_lesser), and
+      -(1/2) Tr{tauz [h_00, G^<_00]}
+    the charge the pairing of block 0 takes, zero for a normal block. The
+    sum is exact: the current at the bond equals the lead read plus these
+    two terms, measured to 3e-15 on N-S, S-N and S-S junctions."""
+    nq = Gr00.shape[0]
+    ns = Gr00.shape[1]
+    dim = Gr00.shape[2]
+    out = np.zeros(nq)
+    for iq in prange(nq):
+        acc = 0.
+        for isb in range(ns):
+            e = es2d[iq, isb]
+            if temperature == 0.:
+                if e < 0.: f = 1.0
+                elif e > 0.: f = 0.0
+                else: f = 0.5
+            else:
+                f = 1.0/(1.0+np.exp(e/temperature))
+            G = Gr00[iq, isb]
+            L = Gless00[iq, isb]
+            MT = ((2j*delta*f)*G + (1j*delta)*L)@tauz
+            CT = tauz@(hii0@L - L@hii0)
+            t1 = 0j
+            t2 = 0j
+            for d in range(dim):
+                t1 += MT[d, d]
+                t2 += CT[d, d]
+            acc += t1.real - 0.5*t2.real
+        out[iq] = acc
+    return out
 
 
 @jit(nopython=True, parallel=True, cache=True)
@@ -689,7 +799,8 @@ def _assemble_chain_batch_jit(es2d, sigR0, sigR1, hii0, hii1, ve, vhd, delta,
             else:
                 f = 1.0/(1.0+np.exp(e/temperature))
             sl = -f*(sig_r - sig_r_dag)
-            SigLess[iq, k] = sl
+            # the lesser part of the i*delta of Es, see _sink_lesser
+            SigLess[iq, k] = sl + (2j*delta*f)*iden
             if is_block0:
                 sigL_less[iq, k] = sl
                 sigL_a[iq, k] = sig_r_dag
@@ -860,10 +971,10 @@ def current_integrand_batch(ht, voltage, quasienergies, nmax, tauz,
                              system=None, selfenergy_qtci=None,
                              chain_consts=None, chunk_size=_BATCH_CHUNK_NODES):
     """Batched version of current_integrand: the same per-quasienergy
-    integrand `Re Tr{[G^r Sigma_L^< + G^< Sigma_L^a] tauz}`, evaluated at
-    every quasienergy in `quasienergies` (nq,) via `_floquet_green_
-    functions_batch`, returned as an (nq,) real array instead of one
-    scalar per call. Used by dc_current's `quadrature="fixed"` path (see
+    integrand, the charge leaving the left side through the biased bond
+    (see current_integrand), evaluated at every quasienergy in
+    `quasienergies` (nq,) via `_floquet_green_functions_batch`, returned
+    as an (nq,) real array instead of one scalar per call. Used by dc_current's `quadrature="fixed"` path (see
     `_fixed_quasienergy_nodes`) to replace nq separate Python-callback
     evaluations (one per scipy.integrate.quad node under
     `quadrature="adaptive"`) with batched/compiled calls.
@@ -893,6 +1004,8 @@ def current_integrand_batch(ht, voltage, quasienergies, nmax, tauz,
         return _dense_floquet_integrand(
             ht, voltage, quasienergies, nmax, tauz, delta, temperature,
             cache, system, selfenergy_qtci=selfenergy_qtci)
+    if chain_consts is None:
+        chain_consts = _prepare_chain_consts(system)
     nq = quasienergies.shape[0]
     out = np.empty(nq, dtype=np.float64)
     for start in range(0, nq, chunk_size):
@@ -901,8 +1014,14 @@ def current_integrand_batch(ht, voltage, quasienergies, nmax, tauz,
             ht, voltage, quasienergies[start:end], nmax, delta, temperature,
             cache, system, selfenergy_qtci=selfenergy_qtci,
             chain_consts=chain_consts)
+        es2d = (quasienergies[start:end, None]
+                + ((np.arange(ns)-nmax)*voltage)[None, :])
         out[start:end] = _integrand_trace_sum_batch_jit(
             Gr00, sigL_less, Gless00, sigL_a, tauz).real
+        # from the left lead to the biased bond, see _weak_link_terms_jit
+        out[start:end] += _weak_link_terms_jit(Gr00, Gless00,
+            np.ascontiguousarray(es2d, dtype=np.float64), chain_consts[2],
+            tauz, float(delta), float(temperature))
     return out
 
 
@@ -1298,10 +1417,22 @@ def dc_current(ht, voltage, nmax=6, nmax_max=40, tol=1e-3, temperature=0.,
     """Time-averaged (DC) current through a two-terminal junction under a
     bias `voltage`, computed with the Floquet-Keldysh formalism of
     San-Jose, Cayao, Prada, Aguado, NJP 15, 075019 (2013). The junction is
-    either a two-lead heterostructure with no explicit central region
-    (heterostructures.build(h1,h2)) or a LocalProbe (probe tip weakly
+    a two-lead heterostructure with one-dimensional Nambu leads, with or
+    without an explicit central region (heterostructures.build(h1,h2) or
+    build(h1,h2,central=[...]), the second solved by the dense Floquet
+    inversion), or a LocalProbe (probe tip weakly
     coupled to a single site of a bulk sample) whose probe and sample are
     both superconducting.
+
+    The current is the charge leaving the left side (the left lead, or the
+    probe of a LocalProbe, with every central cell) through the biased
+    bond, the one next to the right lead. Until 1 December 2026 it was read
+    at the left lead, one cell before that bond, which missed the charge
+    that the pairing of a superconducting left lead takes on that cell:
+    4.8% of the current of an S-N chain at Delta=0.05, see
+    future_development/bug_audit_11.md. With a superconducting central cell
+    under a normal left lead, the current at the bond includes what the
+    pairing of that cell takes.
 
     The number of Floquet sidebands is increased adaptively (as in the
     paper) until the result changes by less than `tol` for
