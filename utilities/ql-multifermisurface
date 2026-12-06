@@ -38,7 +38,10 @@ energies = [name.split("_")[1] for name in names] # energies
 import matplotlib.pyplot as plt
 from matplotlib.widgets import Slider, Button, RadioButtons
 
-md = np.genfromtxt("DOS.OUT").transpose()
+# pyqula writes the DOS of the Fermi surface energies inside the output
+# folder (fermisurface.py), not in the working directory, where a stale
+# DOS.OUT of an earlier Show DOS click may sit
+md = np.genfromtxt(folder+"/DOS.OUT").transpose()
 
 def plot(main):
   """Plotting function"""

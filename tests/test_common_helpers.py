@@ -212,3 +212,15 @@ def test_hamiltonian_with_an_attached_method_is_saved_for_a_script():
         loaded = pickle.load(f)
     assert np.allclose(loaded.intra, h.intra)
     assert hasattr(h, "add_kondo") # the original keeps it
+
+
+def test_fermi_surface_plot_reads_the_dos_of_its_own_folder():
+    """pyqula's batched Fermi surface writes its DOS as
+    MULTIFERMISURFACE/DOS.OUT, not ./DOS.OUT. ql-multifermisurface must
+    read it there: in a fresh scratch folder ./DOS.OUT does not exist, and
+    after a Show DOS click it holds that other DOS."""
+    import os
+    path = os.path.join(os.path.dirname(__file__), "..", "utilities", "ql-multifermisurface")
+    src = open(path).read()
+    assert 'np.genfromtxt(folder+"/DOS.OUT")' in src
+    assert 'np.genfromtxt("DOS.OUT")' not in src

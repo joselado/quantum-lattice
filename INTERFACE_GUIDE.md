@@ -1914,6 +1914,15 @@ move it there rather than copy it.
 
 ## Known gotchas
 
+- **A pyqula refresh can move an output file a `ql-*` script reads.**
+  pyqula d7af2b8 batched the Fermi surface and now writes its DOS as
+  `MULTIFERMISURFACE/DOS.OUT`, not `./DOS.OUT`. `ql-multifermisurface`
+  still read `./DOS.OUT`, so in a fresh scratch folder Show Fermi surface
+  died with FileNotFoundError, and after a Show DOS click it drew that other
+  DOS. The handler tests stub `execute_script`, so they cannot see this.
+  After a refresh, check where each handler's `.OUT` files land against
+  what its plot script reads, or run the recorded plot commands for real.
+
 - **A conda interpreter's bundled `libstdc++` breaks every 3D (PyVista/VTK)
   script.** Anaconda/Miniconda ship their own `<prefix>/lib/libstdc++.so.6`
   and put it ahead of the system one for everything they launch. Mesa's DRI
