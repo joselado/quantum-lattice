@@ -1,0 +1,98 @@
+site_name: Quantum Lattice user guide
+site_url: https://joselado.github.io/quantum-lattice/
+repo_url: https://github.com/joselado/quantum-lattice
+repo_name: joselado/quantum-lattice
+docs_dir: docs/guide
+site_dir: site
+strict: true
+validation:
+  anchors: warn
+  unrecognized_links: warn
+
+theme:
+  name: material
+  features:
+    - navigation.tabs
+    - navigation.sections
+    - navigation.top
+    - navigation.footer
+    - navigation.indexes
+    - toc.follow
+    - search.highlight
+    - content.code.copy
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: teal
+      accent: teal
+      toggle:
+        icon: material/weather-night
+        name: Dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: teal
+      accent: teal
+      toggle:
+        icon: material/weather-sunny
+        name: Light mode
+
+markdown_extensions:
+  - admonition
+  - tables
+  - attr_list
+  - md_in_html
+  - toc:
+      permalink: true
+  - pymdownx.arithmatex:
+      generic: true
+  - pymdownx.highlight
+  - pymdownx.superfences
+  - pymdownx.details
+
+extra_javascript:
+  - javascripts/mathjax.js
+  - https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-svg.js
+
+nav:
+  - Getting started:
+      - Home: index.md
+      - Installation: install.md
+      - A first calculation: first-calculation.md
+      - The window: interface.md
+  - Using the interface:
+      - Geometry: geometry.md
+      - Spinless, spinful and Nambu: hamiltonian-type.md
+      - Self-consistent mean field: scf.md
+      - Running a calculation: running.md
+      - Saving your work: saving.md
+      - The pyqula code tab: pyqula-code.md
+  - Modes:
+      - modes/index.md
+      - Multidimensional models:
+          - Islands (0D): modes/0d.md
+          - Ribbons (1D): modes/1d.md
+          - Sheets (2D): modes/2d.md
+          - 3D crystals: modes/3d.md
+      - Van der Waals:
+          - Multilayer graphene: modes/multilayergraphene.md
+          - Twisted multilayer graphene: modes/tbg.md
+          - Transition metal dichalcogenides: modes/tmdc.md
+          - Huge islands: modes/huge_0d.md
+      - Embedded impurities:
+          - Single impurities (ribbon): modes/ribbon_embedding.md
+          - Single impurities (sheet): modes/impurity_embedding.md
+      - Hybrid systems:
+          - Hybrid ribbons: modes/hybridribbon.md
+          - Hybrid films: modes/hybridfilm.md
+      - Misc:
+          - Hofstadter butterflies: modes/hofstader1d.md
+          - Heavy fermion Kondo lattice: modes/heavyfermion.md
+          - Films: modes/2dslab.md
+          - Spin spirals: modes/spinspiral.md
+      - Classical models:
+          - Lattice gas: modes/latticegas.md
+          - Ising model: modes/latticeising.md
+  - Reference:
+      - Hamiltonian terms: reference/terms.md
+      - Calculation buttons: reference/buttons.md
+      - Troubleshooting: reference/troubleshooting.md

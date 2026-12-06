@@ -76,10 +76,11 @@ quantum-lattice
 
 # How to use #
 
-See [docs/user_guide.md](docs/user_guide.md) for a full guide to the
-interface: navigating modes, the geometry/terms/calculation workflow,
-self-consistent mean-field calculations, and reference tables for every
-Hamiltonian term and calculation button.
+The [online user guide](https://joselado.github.io/quantum-lattice/) explains
+the interface: the window, the geometry, terms and calculation workflow,
+self-consistent mean-field calculations, one page per mode, and reference
+pages for every Hamiltonian term and calculation button. Its source is
+`docs/guide/`, built with `mkdocs build` from `mkdocs.yml`.
 
 # FUNCTIONALITIES #
 ## Single particle Hamiltonians ##
