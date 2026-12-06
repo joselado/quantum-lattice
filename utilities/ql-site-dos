@@ -78,10 +78,12 @@ def compute_dos(indices):
     exactly the DOS of the selected group, not just one site in it."""
     # abs(): pyqula builds the site operator as an onsite energy, which in a
     # Nambu basis is +1 on the electron and -1 on the hole, so the DOS of a
-    # particle-hole symmetric spectrum cancelled to zero. The whole Nambu
-    # site, as pyqula's own site LDOS takes it, summed over every site
-    # gives back Show DOS; for a normal Hamiltonian nothing changes.
+    # particle-hole symmetric spectrum cancelled to zero. For Nambu it then
+    # keeps the electron part, sum_n |u_n(i)|^2 delta(E-E_n), the
+    # quasiparticle LDOS a tunneling tip measures: summed over every site it
+    # is Show DOS projected on electron. A normal Hamiltonian is unchanged.
     op_matrix = sum(abs(h.get_operator("site",index=i).get_matrix()) for i in indices)
+    if h.has_eh: op_matrix = h.get_operator("electron").get_matrix() @ op_matrix
     op = operators.Operator(op_matrix)
     energies = np.linspace(-args.ewindow,args.ewindow,int(args.ewindow/delta*5))
     return dos.dos(h,delta=delta,nk=args.nk,energies=energies,
