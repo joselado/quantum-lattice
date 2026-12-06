@@ -69,4 +69,4 @@ The DOS tab always uses energies from $-3.1$ to $3.1$, and only its smearing can
 
 Interlayer hopping is 0.0 by default. A Bilayer graphene lattice is then two decoupled monolayers, and its spectrum is that of graphene counted twice.
 
-The two bilayer graphene lattices are built without sublattice labels. On them, Sublattice imbalance, Antiferromagnetism, Haldane, Anti-Haldane and Kane-Mele are hidden. The Valley operator is not offered either, since none of them would do anything on that geometry. On Square, Triangular and Kagome the honeycomb terms and the sublattice terms are hidden for the same reason. Lieb keeps only the sublattice terms.
+The two bilayer graphene lattices are built without sublattice labels. On them, Sublattice imbalance, Antiferromagnetism and Anti-Haldane are hidden, and the Valley operator is not offered, since none of them would do anything on that geometry. Haldane and Kane-Mele act on both honeycomb layers, so they are offered. On Square, Triangular and Kagome the honeycomb terms and the sublattice terms are hidden for the same reason. Lieb keeps only the sublattice terms.

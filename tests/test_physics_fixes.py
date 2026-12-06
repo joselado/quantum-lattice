@@ -197,3 +197,35 @@ def test_heavyfermion_exchange_field_is_the_localized_hopping():
     assert w.exchange.toolTip() == TERM_TOOLTIPS["kexchange"]
     assert getattr(w, "exchange_image", None) is None
     assert getattr(w.exchange, "_term_highlight", False) # still highlighted when nonzero
+
+
+@pytest.mark.parametrize("term,lattice,shown", [
+    ("kanemele", "Diamond", True),          # the Fu-Kane-Mele model
+    ("kanemele", "Pyrochlore", False),
+    ("haldane", "Diamond", False),
+    ("haldane", "Hyperhoneycomb", False),   # acts on nothing there
+    ("antihaldane", "Hyperhoneycomb", False),
+    ("antikanemele", "Hyperhoneycomb", False),
+    ("kanemele", "Hyperhoneycomb", True),
+    ("haldane", "Bilayer graphene AB", True),  # both layers are honeycomb
+    ("kanemele", "Bilayer graphene AA", True),
+    ("antihaldane", "Bilayer graphene AB", False), # gives exactly 0 there
+    ("haldane", "Honeycomb", True),
+    ("haldane", "Kagome", False),
+])
+def test_haldane_type_terms_follow_where_they_act(term, lattice, shown):
+    assert latticeterms.term_shown(term, lattice, "Spinful") == shown
+
+
+def test_kane_mele_acts_on_the_3d_diamond_page():
+    m = import_mode("3d")
+    activate(m)
+    set_combo(m, "lattice", "Diamond")
+    set_combo(m, "hamiltonian_type", "Spinful")
+    assert not m.window.kanemele.isHidden() or m.window.kanemele.isVisibleTo(m.window)
+    spectra = []
+    for value in ("0.0", "0.1"):
+        set_field(m, "kanemele", value)
+        with contextlib.redirect_stdout(io.StringIO()):
+            spectra.append(_spectrum(m.initialize()))
+    assert not np.allclose(spectra[0], spectra[1])

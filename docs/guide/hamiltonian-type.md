@@ -56,9 +56,12 @@ the magnetization and the two inelastic tunneling (IETS) calculations.
 The lattice adds a second set of rules, see [Geometry](geometry.md).
 
 - **Honeycomb-derived lattice** (honeycomb in any cell, multilayer and
-  twisted graphene, hyperhoneycomb): Haldane, Anti-Haldane, Kane-Mele and
-  Anti Kane-Mele. These terms are built from the chirality of the
-  second-neighbor paths of the honeycomb lattice.
+  twisted graphene): Haldane, Anti-Haldane, Kane-Mele and Anti Kane-Mele.
+  These terms are built from the chirality of the second-neighbor paths of
+  the honeycomb lattice, so each is offered where it acts: Kane-Mele also on
+  Diamond (the Fu-Kane-Mele model) and on the hyperhoneycomb, Haldane and
+  Kane-Mele on the Hofstadter bilayers, and not Haldane, Anti-Haldane or
+  Anti Kane-Mele on the hyperhoneycomb, where they give nothing.
 - **Lattice with sublattices** (the honeycomb family, Lieb, Diamond and the
   two-site chain): the sublattice imbalance and the antiferromagnetic term.
   Both give opposite signs to the two sublattices, so they need a lattice

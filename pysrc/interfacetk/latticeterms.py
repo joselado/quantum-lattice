@@ -78,8 +78,9 @@ from . import hamiltoniantype
 
 # Lattice options named like a honeycomb lattice whose geometry pyqula
 # builds without sublattice labels (multilayers.get_geometry() sets
-# has_sublattice=False), so Haldane/Kane-Mele add nothing there, the valley
-# operator reads zero and mAB/mAF have nothing to stagger. Exact names, from
+# has_sublattice=False), so the valley operator reads zero and mAB/mAF have
+# nothing to stagger. Haldane and Kane-Mele do act there (max |dH| 0.29 for
+# 0.1, both layers are honeycomb), so their rules below allow them. Exact names, from
 # hofstader1d, the only mode offering them; a mode that builds a lattice of
 # the same name *with* labels should name it differently.
 UNLABELLED_LATTICES = {"Bilayer graphene AB", "Bilayer graphene AA"}
@@ -130,11 +131,36 @@ def is_sublattice_family(lattice_name):
 # "haldane_3"/"haldane_4"/... built at runtime by hybridparts.py once the
 # user picks more than 2 parts), without this list needing to enumerate a
 # widget per part. Dropdown items are restricted through ITEM_RULES below.
+# Where each Haldane-type term acts, measured as max |H(k) - H0(k)| over
+# random k for a value of 0.1 on every lattice a page offers: on the
+# hyperhoneycomb Haldane, Anti-Haldane and Anti Kane-Mele give exactly 0;
+# on the unlabelled bilayers Haldane and Kane-Mele act (0.29) and the anti
+# terms give 0; on diamond Kane-Mele builds the second-neighbor paths of the
+# Fu-Kane-Mele model, the 3D topological insulator (Haldane acts there too,
+# but is not offered).
+def _is_hyperhoneycomb(lattice_name):
+    return "hyperhoneycomb" in (lattice_name or "").lower()
+
+
+def _haldane_lattice(lattice_name):
+    if _is_hyperhoneycomb(lattice_name): return False
+    return is_honeycomb_family(lattice_name) or lattice_name in UNLABELLED_LATTICES
+
+
+def _antihaldane_lattice(lattice_name):
+    return is_honeycomb_family(lattice_name) and not _is_hyperhoneycomb(lattice_name)
+
+
+def _kanemele_lattice(lattice_name):
+    return (is_honeycomb_family(lattice_name) or lattice_name in UNLABELLED_LATTICES
+            or "diamond" in (lattice_name or "").lower())
+
+
 RESTRICTED_TERMS = [
-    {"kind": "widget", "names": ["haldane"], "rule": is_honeycomb_family},
-    {"kind": "widget", "names": ["antihaldane"], "rule": is_honeycomb_family},
-    {"kind": "widget", "names": ["kanemele"], "rule": is_honeycomb_family},
-    {"kind": "widget", "names": ["antikanemele"], "rule": is_honeycomb_family},
+    {"kind": "widget", "names": ["haldane"], "rule": _haldane_lattice},
+    {"kind": "widget", "names": ["antihaldane"], "rule": _antihaldane_lattice},
+    {"kind": "widget", "names": ["kanemele"], "rule": _kanemele_lattice},
+    {"kind": "widget", "names": ["antikanemele"], "rule": _antihaldane_lattice},
     {"kind": "widget", "names": ["mAB"], "rule": is_sublattice_family},
     {"kind": "widget", "names": ["mAF"], "rule": is_sublattice_family},
 ]

@@ -590,7 +590,11 @@ modes call into):
   built geometry today - hofstader1d's bilayers, which pyqula builds
   without sublattice labels, are listed in `UNLABELLED_LATTICES` and count
   as neither honeycomb nor sublattice family, and "Bichain" counts as
-  sublattice family). `hybridfilm`/`hybridribbon`
+  sublattice family). The Haldane-type terms have their own rules
+  (`_haldane_lattice`, `_antihaldane_lattice`, `_kanemele_lattice`), set
+  from where each term measurably acts: Kane-Mele also on Diamond (the
+  Fu-Kane-Mele model) and Hyperhoneycomb, Haldane and Kane-Mele on the
+  unlabelled bilayers, and the Haldane/anti terms not on Hyperhoneycomb. `hybridfilm`/`hybridribbon`
   pass a per-part interpolator (always callable, so never "zero"), and
   keep their `if check("mAB"):` guard in front of the call.
   **Likewise never call `h.add_haldane()`, `add_antihaldane()`,

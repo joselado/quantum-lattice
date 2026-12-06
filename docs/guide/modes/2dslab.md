@@ -47,8 +47,9 @@ specific to a film:
   $\pi$, so 0.5 turns the field by 90 degrees.
 
 As in the other modes, the page shows only the terms that make sense for the lattice and the
-[Hamiltonian type](../hamiltonian-type.md). Haldane and Kane-Mele and their "anti" versions
-appear only for Hyperhoneycomb. The sublattice imbalance and the antiferromagnetism appear for
+[Hamiltonian type](../hamiltonian-type.md). Kane-Mele appears for Diamond, where it gives the
+Fu-Kane-Mele topological insulator, and for Hyperhoneycomb. Haldane and the "anti" versions give
+nothing on these lattices, so they do not appear. The sublattice imbalance and the antiferromagnetism appear for
 Diamond and Hyperhoneycomb. The spin terms are hidden for a spinless Hamiltonian, and the
 s-wave pairing appears only for Nambu.
 

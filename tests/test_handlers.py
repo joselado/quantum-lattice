@@ -261,7 +261,9 @@ def test_shown_unsupported_staggered_term_raises():
 
 def test_lattice_rules_follow_the_built_geometry(monkeypatch):
     # Bichain has two sublattices; hofstader1d's bilayers have none, so the
-    # honeycomb and sublattice terms are hidden there, not silently inert
+    # sublattice terms are hidden there, not silently inert. Haldane and
+    # Kane-Mele do act on the bilayers (both layers are honeycomb), so they
+    # are shown, and a Haldane value changes the Hamiltonian
     modobj = import_mode("1d")
     set_combo(modobj, "lattice", "Bichain")
     set_field(modobj, "mAB", "0.3")
@@ -276,11 +278,19 @@ def test_lattice_rules_follow_the_built_geometry(monkeypatch):
     hof = import_mode("hofstader1d")
     _stub_in(hof, monkeypatch, [])
     set_combo(hof, "lattice", "Bilayer graphene AB")
-    for name in ["mAB", "mAF", "haldane", "kanemele"]:
+    for name in ["mAB", "mAF"]:
         if hasattr(hof.window, name): assert getattr(hof.window, name).isHidden(), name
+    assert not hof.window.haldane.isHidden()
     set_field(hof, "mAB", "0.3") # hidden, so off rather than an error
     activate(hof)
-    hof.initialize()
+    h0 = hof.initialize()
+    set_field(hof, "haldane", "0.1")
+    activate(hof)
+    h1 = hof.initialize()
+    a, b = h0.get_hk_gen()([0.23,0.,0.]), h1.get_hk_gen()([0.23,0.,0.])
+    a = a.todense() if hasattr(a, "todense") else a
+    b = b.todense() if hasattr(b, "todense") else b
+    assert not np.allclose(np.array(a), np.array(b))
 
 
 def test_hubbard_u_is_off_for_spinless(monkeypatch):

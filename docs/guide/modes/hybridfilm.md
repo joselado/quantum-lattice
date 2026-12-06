@@ -152,8 +152,9 @@ increase Number of k-points before you lower Smearing.
 
 - Strain acts only on the bonds along $z$. The Pyrochlore film has no such
   bond, so Strain does nothing there.
-- Haldane, Anti-Haldane and Kane-Mele are shown only on Hyperhoneycomb, the
-  only honeycomb-type lattice of this page. Sublattice imbalance and
+- Kane-Mele is shown on Diamond, where it is the spin-orbit coupling of the
+  Fu-Kane-Mele topological insulator, and on Hyperhoneycomb. Haldane and
+  Anti-Haldane give nothing on these lattices, so they are not shown. Sublattice imbalance and
   Antiferromagnetism are shown only on Diamond and Hyperhoneycomb, the
   lattices with two sublattices. The same rule hides them in every part
   tab, including the tabs of parts 3 to 6.
