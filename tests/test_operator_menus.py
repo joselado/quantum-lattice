@@ -46,33 +46,39 @@ def test_offered_operators_resolve(mode):
     assert not failures, failures
 
 
-@pytest.mark.parametrize("mode,field,value,offered", [
-    ("1d", "lattice", "Chain", False),
-    ("1d", "lattice", "Honeycomb zigzag", True),
-    ("2dslab", "thickness", "1", False), # one layer of the cubic lattice
-    ("2dslab", "thickness", "4", True),
-    ("multilayergraphene", "lattice", "A", False),
-    ("multilayergraphene", "lattice", "AB", True),
-    ("hybridribbon", "lattice", "Chain", False),
-    ("hybridribbon", "lattice", "Square", True),
+@pytest.mark.parametrize("mode,field,value,bulk,surface", [
+    ("1d", "lattice", "Chain", False, False),
+    ("1d", "lattice", "Honeycomb zigzag", True, True),
+    ("1d", "ribbon_width", "2", False, True), # Square, two rows
+    ("1d", "ribbon_width", "3", True, True),
+    ("2dslab", "thickness", "1", False, False), # one layer of the cubic lattice
+    ("2dslab", "thickness", "4", True, True),
+    ("multilayergraphene", "lattice", "A", False, False),
+    ("multilayergraphene", "lattice", "AB", False, True),
+    ("multilayergraphene", "lattice", "ABC", True, True),
+    ("hybridribbon", "lattice", "Chain", False, False),
+    ("hybridribbon", "lattice", "Square", True, True),
 ])
-def test_bulk_and_surface_need_extent(mode, field, value, offered):
+def test_bulk_and_surface_need_extent(mode, field, value, bulk, surface):
     """pyqula's bulk/surface projectors split the sites by y in 1d and by z
-    in 2d, and refuse a geometry with no extent along it, so the menus
-    offer them exactly where the geometry has that extent."""
+    in 2d, and refuse a geometry with no extent along it. Its bulk keeps the
+    sites near the middle, so it is empty with only two positions across:
+    Surface needs two distinct positions, Bulk three."""
     m = import_mode(mode)
     activate(m)
     if mode == "2dslab": set_combo(m, "lattice", "Cubic")
+    if mode == "1d" and field == "ribbon_width": set_combo(m, "lattice", "Square")
     widget = getattr(m.window, field)
     if isinstance(widget, QtWidgets.QLineEdit): widget.setText(value)
     else: set_combo(m, field, value)
     items = [m.window.dos_operator.itemText(i).lower()
              for i in range(m.window.dos_operator.count())]
-    assert ("bulk" in items) == offered and ("surface" in items) == offered
+    assert ("bulk" in items) == bulk and ("surface" in items) == surface, items
 
 
-@pytest.mark.parametrize("mode", ["0d", "1d", "2d", "3d",
-                                  "hybridribbon", "tmdc", "spinspiral"])
+@pytest.mark.parametrize("mode", ["0d", "1d", "2d", "3d", "hybridribbon",
+                                  "multilayergraphene", "heavyfermion",
+                                  "tmdc", "spinspiral"])
 def test_offered_dos_operators_compute(mode):
     """The DOS operator menu follows the DOS mode: pyqula's KPM DOS takes
     only projectors, its Green-function DOS exists only in 1d and 2d and
@@ -96,7 +102,10 @@ def test_offered_dos_operators_compute(mode):
                 item = m.window.dos_operator.itemText(i)
                 form = DictForm({"dos_nk": {"type": "line", "value": "4"},
                                  "dos_delta": {"type": "line", "value": "0.5"},
-                                 "dos_ewindow": {"type": "line", "value": "1.0"},
+                                 # two energies: the Green-function DOS
+                                 # pays per energy, and the call contract
+                                 # shows just as well
+                                 "dos_ewindow": {"type": "line", "value": "0.2"},
                                  "dos_mode": {"type": "combo", "value": dmode},
                                  "dos_operator": {"type": "combo", "value": item}})
                 try:

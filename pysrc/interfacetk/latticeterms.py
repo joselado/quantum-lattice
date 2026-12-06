@@ -145,11 +145,13 @@ RESTRICTED_TERMS = [
 # (hamiltoniantype.HAMILTONIAN_TYPES) and the dimensionality of the
 # Hamiltonian it builds (None: not stated), and whether its geometry is
 # flat across the bulk/edge direction (None: not stated, see connect()),
-# and the DOS mode its "dos_mode" dropdown shows (None: no such dropdown).
-# apply_term_restrictions() builds one per call.
+# the DOS mode its "dos_mode" dropdown shows (None: no such dropdown), and
+# the number of distinct positions across the bulk/edge direction (None:
+# not stated, see connect()). apply_term_restrictions() builds one per call.
 Context = namedtuple("Context", ["lattice_name", "hamiltonian_type",
-                                 "dimensionality", "flat", "dos_mode"],
-                     defaults=(None,))
+                                 "dimensionality", "flat", "dos_mode",
+                                 "across"],
+                     defaults=(None, None))
 
 
 def _follows(term):
@@ -167,11 +169,28 @@ def _in_dimensions(*dims):
     return lambda c: c.dimensionality is None or c.dimensionality in dims
 
 
-def _bulk_and_edge(c):
+def _bulk_and_edge(minimum):
     """pyqula's bulk/surface projectors split the sites by their distance
     to the center in 0d, by y in 1d and by z in 2d, and refuse a geometry
-    with no extent along that direction (a chain, a monolayer)."""
-    return _in_dimensions(0, 1, 2)(c) and not c.flat
+    with no extent along that direction (a chain, a monolayer). The bulk
+    keeps the sites within 0.4 of the middle of that extent, so with only
+    two positions across (a bilayer, a ribbon two rows wide) it is empty,
+    and its DOS is zero (ED) or fails (KPM): Surface needs two distinct
+    positions across, Bulk three."""
+    def rule(c):
+        if not _in_dimensions(0, 1, 2)(c) or c.flat: return False
+        return c.across is None or c.across >= minimum
+    return rule
+
+
+def positions_across(g, dimensionality):
+    """The number of distinct positions of the sites of geometry g across
+    the direction the bulk/surface projectors split, y for a 1d geometry
+    and z for a 2d one; None for the other dimensionalities."""
+    axis = {1: 1, 2: 2}.get(dimensionality)
+    if axis is None: return None
+    import numpy as np
+    return len(np.unique(np.round(np.array(g.r)[:, axis], 6)))
 
 
 # Dropdown items that only apply to some pages: {item text, lower-cased:
@@ -193,8 +212,8 @@ ITEM_RULES = {
     "hole": _follows("swave"),
     "berry": _in_dimensions(2),
     "valleyberry": _in_dimensions(2),
-    "bulk": _bulk_and_edge,
-    "surface": _bulk_and_edge,
+    "bulk": _bulk_and_edge(3),
+    "surface": _bulk_and_edge(2),
     "sublattice imbalance": _follows("mAB"),
     "antiferromagnetism": _follows("mAF"),
     "ferro": _follows("exchange"),
@@ -258,12 +277,12 @@ def _dos_operator_rule(item):
     return rule
 
 
+# A dropdown's entry is {item: rule}, or one function item -> rule that
+# covers every item of that dropdown, so that _KPM_DOS_TAKES is a real
+# allow-list: a new operator is not offered under KPM until it is added.
 COMBO_ITEM_RULES = {
     "dos_mode": {"green": _in_dimensions(1, 2)},
-    "dos_operator": {item: _dos_operator_rule(item) for item in
-                     ["sx", "sy", "sz", "valley", "sublattice", "berry",
-                      "valleyberry", "ipr", "bulk", "surface", "xposition",
-                      "yposition", "zposition"]},
+    "dos_operator": _dos_operator_rule,
     # the valley operator never commutes with the Hamiltonian of a finite
     # island, so pyqula refuses its local Chern marker there
     "operator_chern": {"valley": lambda c: c.dimensionality != 0},
@@ -274,7 +293,8 @@ def _item_allowed(item, context, exclude=(), combo_name=None):
     if item.lower() in exclude: return False
     rule = ITEM_RULES.get(item.lower())
     if rule is not None and not rule(context): return False
-    rule = COMBO_ITEM_RULES.get(combo_name, {}).get(item.lower())
+    rules = COMBO_ITEM_RULES.get(combo_name, {})
+    rule = rules(item.lower()) if callable(rules) else rules.get(item.lower())
     return rule is None or rule(context)
 
 
@@ -421,7 +441,12 @@ def apply_term_restrictions(form, lattice_name, hamiltonian_type=hamiltoniantype
     if callable(dimensionality): dimensionality = dimensionality()
     flat = config.get("flat")
     if callable(flat): flat = flat()
-    context = Context(lattice_name, hamiltonian_type, dimensionality, flat)
+    across = config.get("across")
+    if callable(across):
+        try: across = across()
+        except Exception: across = None # a half-typed field: keep the items
+    context = Context(lattice_name, hamiltonian_type, dimensionality, flat,
+                      across=across)
     exclude = {item.lower() for item in config.get("exclude_items", ())}
     for combo_name in RESTRICTED_COMBOS:
         combo = getattr(form, combo_name, None)
@@ -439,7 +464,8 @@ def apply_term_restrictions(form, lattice_name, hamiltonian_type=hamiltoniantype
 
 
 def connect(qtwrap, get_lattice_name, dimensionality=None, hamiltonian_type=None,
-            restrict_widgets=True, exclude_items=(), watch=(), flat=None):
+            restrict_widgets=True, exclude_items=(), watch=(), flat=None,
+            across=None):
     """Wire term restrictions to `get_lattice_name()` (a callable
     returning the mode's current lattice-family name, e.g.
     lambda: getbox("lattice"), or a constant for an always-honeycomb
@@ -458,6 +484,11 @@ def connect(qtwrap, get_lattice_name, dimensionality=None, hamiltonian_type=None
                          page), a bool or a callable like dimensionality.
                          Hides the Bulk/Surface operators, which pyqula
                          refuses there (a chain, any monolayer).
+      across           - a callable giving the number of distinct positions
+                         of the built geometry across that direction
+                         (positions_across()), for a page where it depends
+                         on a field: Surface needs 2, Bulk needs 3, since
+                         pyqula's bulk is empty with only two.
       hamiltonian_type - a callable returning the page's Hamiltonian type,
                          for a page without the hamiltonian_type combobox
                          whose Hamiltonian isn't simply spinful (tbg is
@@ -474,6 +505,7 @@ def connect(qtwrap, get_lattice_name, dimensionality=None, hamiltonian_type=None
                          (tmdc's swave, which decides its Hamiltonian type)."""
     form = qtwrap.form
     form._term_config = dict(dimensionality=dimensionality, flat=flat,
+                             across=across,
                              restrict_widgets=restrict_widgets,
                              exclude_items=tuple(exclude_items))
     # kept on the page so codeview.is_active() can ask term_shown() the

@@ -92,12 +92,15 @@ means something.
   two-dimensional systems.
 - **Bulk, Surface**: separate the sites by where they sit in the system.
   The criterion is the distance to the center in an island, $y$ in a ribbon
-  and $z$ in a film. So they need the system to extend in that direction. As a
-  result they are offered for islands, for ribbons with a width, for films
-  with some thickness and for multilayer graphene with more than one
-  layer. They are not offered for the Chain and Bichain of the Ribbons
-  mode, the Chain of the Hybrid ribbons mode, a film one layer thick, a
-  flat sheet or a 3D crystal.
+  and $z$ in a film. So they need the system to extend in that direction.
+  The bulk keeps the sites near the middle of that extent, so it is empty
+  with only two rows or two layers: Surface needs at least two distinct
+  positions across the system, and Bulk at least three. As a result both
+  are offered for islands, ribbons three rows wide or more, films and
+  multilayer graphene with three layers or more. A ribbon two rows wide,
+  bilayer graphene and the Heavy fermion lattice, whose two kinds of
+  electrons sit on two layers, offer Surface only. Neither is offered for
+  a chain, a film one layer thick, a flat sheet or a 3D crystal.
 
 The density of states has one more rule, because its Mode decides which
 operators it can project on.

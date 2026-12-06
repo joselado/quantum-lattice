@@ -251,6 +251,11 @@ def test_iets_ldos_refuses_a_large_island():
     h = g.get_hamiltonian(has_spin=True)
     with pytest.raises(ValueError, match="fifth power of the number of sites"):
         common.get_iets_ldos(h, Form(window_iets="1.0", delta_iets="0.05"))
+    # just above the limit the estimate is minutes, never "0 hours"
+    g = islands.get_geometry(n=4, nedges=6, rot=0., geo=geometry.honeycomb_lattice())
+    with pytest.raises(ValueError, match=r"roughly [1-9]\d* minutes"):
+        common.get_iets_ldos(g.get_hamiltonian(has_spin=True),
+                             Form(window_iets="1.0", delta_iets="0.05"))
 
 
 def test_multildos_without_a_state_count_asks_for_all_states():
@@ -264,3 +269,13 @@ def test_multildos_without_a_state_count_asks_for_all_states():
         multildos_nk="1", multildos_delta="0.1", basis_ldos="Real space atomic orbitals",
         ratomic_ldos="1.0"))
     assert seen["num_bands"] is None
+
+
+def test_scf_held_by_the_charge_keeps_the_iteration_advice():
+    """For a charge that did not settle, pyqula itself advises more
+    iterations or a smaller mixing, so the usual warning stays."""
+    class SCF:
+        converged = False; held_by = "charge"
+    common.warn_if_scf_unconverged(SCF(), Form(scf_maxite="100"))
+    title, content = open(qtwrap.WARNINGS_FILE).read().strip().split("\t")
+    assert "Raise Max iterations" in content

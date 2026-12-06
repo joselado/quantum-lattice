@@ -34,8 +34,11 @@ qtwrap.set_combobox("dos_operator",common.OPERATOR_LIST)
 # menus are its own dispersive_electrons/kondo_sites lists, which no rule
 # touches. The Hamiltonian is always spinful and never Nambu.
 from interfacetk import latticeterms
+# across=2: the Hamiltonian always puts the conduction electrons and the
+# localized ones on two layers (z=-0.5 and 0.5), whatever the lattice, so
+# Surface is offered and Bulk is not, since pyqula's bulk of two layers is empty
 latticeterms.connect(qtwrap,lambda: getbox("lattice"),dimensionality=2,
-    restrict_widgets=False)
+    restrict_widgets=False,across=2)
 
 
 LATTICES = {
@@ -58,6 +61,7 @@ def get_geometry(modify=True):
   g = g.supercell(nsuper)
   if modify: g = modify_geometry(g) # modify the geometry
   return g
+
 
 
 

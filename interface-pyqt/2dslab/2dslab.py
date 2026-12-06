@@ -58,15 +58,10 @@ def get_geometry(modify=True):
 
 
 # hide honeycomb-only terms (Haldane, Kane-Mele, valley) for other lattices,
-# after get_geometry() is defined, since _flat_film() builds the film
-def _flat_film():
-  """True if the film has no extent in z (one layer of a lattice with one
-  site per cell along z), where pyqula refuses the Bulk/Surface operators"""
-  try: g = get_geometry(modify=False)
-  except Exception: return False # a half-typed thickness: keep the items
-  return np.ptp(np.array(g.r)[:,2])<1e-6
+# after get_geometry() is defined, since the across= rule builds the film
 latticeterms.connect(qtwrap,lambda: getbox("lattice"),dimensionality=2,
-    flat=_flat_film,watch=["thickness"])
+    across=lambda: latticeterms.positions_across(get_geometry(modify=False),2),
+    watch=["thickness"]) # the layers of the film, which Bulk/Surface need
 
 
 

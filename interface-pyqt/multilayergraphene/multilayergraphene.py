@@ -42,8 +42,10 @@ qtwrap.set_combobox("lattice",cs=cs)
 # classifier below is a constant rather than reading that combobox.
 from interfacetk import hamiltoniantype
 from interfacetk import latticeterms
+# across: one layer per letter of the stacking code; Surface needs two
+# layers and Bulk three, since pyqula's bulk of a bilayer is empty
 latticeterms.connect(qtwrap,lambda: "Honeycomb",dimensionality=2,
-    flat=lambda: len(getbox("lattice"))==1) # one layer: no extent in z
+    across=lambda: len(getbox("lattice")))
 
 
 STACKING_OFFSETS = {"A": -1, "B": 0, "C": 1}

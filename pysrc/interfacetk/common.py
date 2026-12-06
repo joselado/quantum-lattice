@@ -290,7 +290,7 @@ def get_iets_qdos(h,window):
 
 
 # the energies of the real-space IETS map, and the largest island it is
-# computed for: about 1.5 s per energy at 60 sites, so about a minute
+# computed for: about 3 s per energy at 60 sites, so about 2 minutes
 IETS_LDOS_ENERGIES = 40
 IETS_LDOS_MAX_SITES = 60
 
@@ -318,12 +318,14 @@ def get_iets_ldos(h,window):
         # cost that grows as the fifth power of the number of sites: on a
         # 4-thread workstation 0.5 s per energy at 42 sites, 32 s at 96, so
         # the default 193-site island would take about a day
-        hours = 0.5*(n/42.)**5*ne/3600.
+        minutes = 0.5*(n/42.)**5*ne/60.
+        took = ("%.0f minutes" % minutes if minutes<120
+                else "%.0f hours" % (minutes/60.))
         raise ValueError("The real-space IETS builds the full spin response "
             "of the island, and its cost grows as the fifth power of the "
             "number of sites. This island has %d sites, which would take "
-            "roughly %.0f hours. Use an island of at most %d sites, by "
-            "lowering its Width in the Geometry tab." % (n,hours,IETS_LDOS_MAX_SITES))
+            "roughly %s. Use an island of at most %d sites, by lowering "
+            "its Width in the Geometry tab." % (n,took,IETS_LDOS_MAX_SITES))
     energies = np.linspace(-ewin,ewin,ne)
     r,ds = h.get_iets_ldos(e=energies,delta=delta) # (ne,nsites), all energies at once
     fs.rmdir("MULTILDOS") # remove any previous folder
@@ -513,6 +515,12 @@ def warn(window,title,content):
       with open(qtwrap.WARNINGS_FILE,"a") as f: f.write(title+"\t"+content+"\n")
 
 
+# the causes pyqula records in scf.held_by that hold the loop whatever its
+# iterations, mixing or guess (pyqula scftk/convergence.py); for "charge"
+# and "kpm_single" pyqula itself advises more iterations or a smaller mix
+SCF_HELD_BY_SETUP = ("zero_temperature", "kpm_nambu", "paired", "stop_file")
+
+
 def warn_if_scf_unconverged(scf,window):
   """Keep an SCF that stopped at its Max iterations cap, as the user guide
   promises, but say so in the window. Before, the solve behind most modes
@@ -520,9 +528,11 @@ def warn_if_scf_unconverged(scf,window):
   h.get_mean_field_hamiltonian() returns None then), and 2d/3d's saved the
   unconverged result with a warning only printed to stdout."""
   if scf.converged: return
-  if getattr(scf,"held_by",None): # pyqula names a cause the loop cannot fix
-    # (a paired state's chemical potential, T=0 steps, a STOP file, ...):
-    # the max-iterations advice would not help, so say what pyqula says
+  if getattr(scf,"held_by",None) in SCF_HELD_BY_SETUP:
+    # pyqula names a cause that more iterations cannot fix (a paired
+    # state's chemical potential, T=0 steps, a STOP file, ...), so the
+    # max-iterations advice would not help: say what pyqula says, in its
+    # own keyword names
     from pyqula.scftk import convergence
     try: convergence.require_converged(scf)
     except convergence.MeanFieldConvergenceError as e: why = str(e)

@@ -114,13 +114,19 @@ lattice family.** Every Hamiltonian mode calls it, each passing the
 `dimensionality` of the Hamiltonian it builds (Berry operators are 2d-only,
 bulk/surface projectors up to 2d). The bulk/surface projectors also need
 extent across the bulk/edge direction (y in 1d, z in 2d), so a page whose
-geometry can be flat passes `flat=`: `True` for `2d`, `tmdc`,
-`impurity_embedding` and `spinspiral` (monolayers and chains only), a
-callable for `1d` (the Chain and Bichain lattices), `hybridribbon` (its
-Chain, never cut into a ribbon), `multilayergraphene`
-(one layer) and `2dslab` (builds the film and checks its z extent, with
-`watch=["thickness"]`, and so calls `connect()` after `get_geometry()` is
-defined). Most pass `lambda: getbox("lattice")`;
+geometry can be flat passes `flat=True` (`2d`, `tmdc`,
+`impurity_embedding` and `spinspiral`: monolayers and chains only). pyqula's
+bulk keeps the sites within 0.4 of the middle of that extent, so it is
+empty with only two distinct positions across (a bilayer, a ribbon two rows
+wide): its DOS is zero under ED and fails under KPM. A page whose extent
+depends on its fields passes `across=`, the number of distinct positions
+across (`latticeterms.positions_across()` on the built geometry), and then
+Surface needs 2 and Bulk 3: a callable for `1d` and `hybridribbon` (rows,
+`watch=["ribbon_width"]`), `2dslab` (layers of the film,
+`watch=["thickness"]`, and so it calls `connect()` after `get_geometry()`
+is defined), `multilayergraphene` (the length of its stacking code), and
+the constant 2 for `heavyfermion`, whose Hamiltonian always puts its two
+kinds of electrons on two layers while its `get_geometry()` is flat. Most pass `lambda: getbox("lattice")`;
 `multilayergraphene` passes a constant `lambda: "Honeycomb"`, since its own
 `lattice` combobox is a stacking code (`"ABA"`, ...) rather than a
 lattice-family name. `impurity_embedding`/`ribbon_embedding` call it for
@@ -522,10 +528,12 @@ modes call into):
   `common.OPERATOR_LIST` is the full operator list the modes fill their
   operator menus with; it used to be pyqula's `operators.operator_list`,
   which upstream removed. Rules take a
-  `Context(lattice_name, hamiltonian_type, dimensionality, flat, dos_mode)`.
+  `Context(lattice_name, hamiltonian_type, dimensionality, flat, dos_mode, across)`.
   `COMBO_ITEM_RULES` holds the rules of one dropdown only, checked on top of
   `ITEM_RULES`, for an item whose validity depends on that dropdown's own
-  calculation: `dos_mode` offers Green only in 1d and 2d (pyqula's
+  calculation (a dropdown's entry is `{item: rule}`, or one function
+  `item -> rule` covering all its items, which `dos_operator` uses so that
+  the KPM list is a true allow-list): `dos_mode` offers Green only in 1d and 2d (pyqula's
   Green-function DOS has no 0d or 3d form), `dos_operator` follows the DOS
   mode the page shows (`Context.dos_mode`: Green refuses the k-dependent
   valley/Berry/valleyberry/IPR, KPM takes only the projectors None,

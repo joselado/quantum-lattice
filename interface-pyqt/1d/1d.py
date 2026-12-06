@@ -41,8 +41,11 @@ pickup_hamiltonian = lambda: common.pickup_hamiltonian(qtwrap,initialize,do_scf=
 
 from interfacetk import hamiltoniantype
 from interfacetk import latticeterms
+# across: the rows of the built ribbon, which Bulk/Surface need (a chain
+# or bichain has one, a Width-2 ribbon two, too few for a bulk)
 latticeterms.connect(qtwrap,lambda: getbox("lattice"),dimensionality=1,
-    flat=lambda: getbox("lattice") in ("Chain","Bichain")) # hide honeycomb-only
+    across=lambda: latticeterms.positions_across(get_geometry(modify=False),1),
+    watch=["ribbon_width"]) # hide honeycomb-only
                                                          # terms (Haldane,
                                                          # Kane-Mele, valley)
                                                          # for other lattices
