@@ -306,6 +306,20 @@ def get_kdos_bands(h,window):
 
 
 
+IETS_WARN_MINUTES = 10
+
+
+def iets_qdos_seconds(h,ne,nq,nk):
+    """Rough time of get_iets_qdos() on 4 threads: linear in the energies,
+    the q-points and the k-points, and the fourth power of the matrix
+    dimension on top of a fixed cost per point. Measured on honeycomb zigzag
+    ribbons: 0.09 s per energy and k-point at dimension 80, 0.017 s at 48;
+    and 1.4e-6 s on the two-site sheet."""
+    nks = np.asarray(nk).ravel()
+    nkpoints = np.prod(nks) if len(nks)>1 else float(nks[0])**h.dimensionality
+    return ne*nq*nkpoints*(0.0925*(h.intra.shape[0]/80.)**4 + 1.4e-6)
+
+
 def get_iets_qdos(h,window):
     """Get the momentum-resolved inelastic (spin-flip) response, i.e. the
     RPA spin-excitation dispersion along a q-path - the magnetic analog of
@@ -320,6 +334,14 @@ def get_iets_qdos(h,window):
     # which h.nk remembers, and pyqula refuses any other one: nk=None takes
     # it. The field of the page is for a Hamiltonian from no loop
     nk = None if getattr(h,"nk",None) is not None else int(get("nk_iets"))
+    minutes = iets_qdos_seconds(h,len(energies),nq,nk or h.nk)/60.
+    if minutes>IETS_WARN_MINUTES:
+        took = ("%.0f minutes" % minutes if minutes<120
+                else "%.0f hours" % (minutes/60.))
+        warn(window,"Long calculation","The spin excitations will take "
+            "roughly %s with these settings, and cannot be cancelled. A "
+            "smaller structure is by far the largest saving, then fewer "
+            "q-points, energies or k-points." % took)
     qout,es,chimap = h.get_qdos_iets(energies=energies,nq=nq,
                 nk=nk,delta=get("delta_iets"))
     fo = open("IETS_QDOS.OUT","w") # open file
@@ -458,8 +480,8 @@ def get_fermi_surface(h,window):
     e = window.get("fs_ewindow")
     energies = np.linspace(-e,e,100)
     nk = int(window.get("fs_nk")) # number of kpoints
-    # no page has the number-of-states field today, and a missing one reads
-    # 0: None means all of them, since pyqula refuses to compute no states
+    # only tbg has the number-of-states field, and a missing one reads 0:
+    # None means all of them, since pyqula refuses to compute no states
     numw = int(window.get("fs_numw")) or None
     delta = window.get("fs_delta")
     operator = window.getbox("fs_operator")

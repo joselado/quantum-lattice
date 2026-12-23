@@ -761,7 +761,7 @@ class Ui_MainWindow(object):
         self.label_iets_4.setText(QCoreApplication.translate("MainWindow", u"Number of q-points", None))
         self.nq_iets.setText(QCoreApplication.translate("MainWindow", u"80", None))
         self.label_iets_5.setText(QCoreApplication.translate("MainWindow", u"Number of k-points (BZ mesh)", None))
-        self.nk_iets.setText(QCoreApplication.translate("MainWindow", u"80", None))
+        self.nk_iets.setText(QCoreApplication.translate("MainWindow", u"20", None))
         self.show_iets_qdos.setText(QCoreApplication.translate("MainWindow", u"Show IETS QDOS", None))
         self.tabWidget_3.setTabText(self.tabWidget_3.indexOf(self.tab_iets_qdos), QCoreApplication.translate("MainWindow", u"IETS QDOS", None))
         self.kdos_ewindow.setText(QCoreApplication.translate("MainWindow", u"0.5", None))

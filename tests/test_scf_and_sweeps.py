@@ -133,15 +133,21 @@ def test_iets_uses_the_mesh_of_the_loop(monkeypatch):
     asked = []
 
     class H:
-        has_spin, dimensionality, nk = True, 1, 10
+        has_spin, dimensionality, nk, intra = True, 1, 10, np.zeros((80, 80))
         def get_qdos_iets(self, energies=None, nq=None, nk=None, delta=None):
             asked.append(nk)
             return None, energies, np.zeros((nq, len(energies)))
+    warned = []
+    monkeypatch.setattr(common, "warn", lambda w, title, text: warned.append(text))
     h = H()
+    set_field(m, "nq_iets", "2")
     common.get_iets_qdos(h, qtwrap)
+    assert not warned
     h.nk = None
+    set_field(m, "nq_iets", "80")
     common.get_iets_qdos(h, qtwrap)
     assert asked == [None, 80]
+    assert len(warned) == 1 and "hours" in warned[0]
 
 
 @pytest.mark.parametrize("mode", ["2d", "2dslab", "multilayergraphene", "heavyfermion"])
