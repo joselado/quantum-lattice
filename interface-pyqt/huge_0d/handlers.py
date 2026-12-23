@@ -11,6 +11,7 @@ from interfacetk import latticeterms
 import numpy as np
 import glob
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -276,7 +277,7 @@ def show_path_dos(qtwrap):
     yout = dos.convolve(xout,yout,delta=get("smearing_path_dos")) # add broadening
     dos.write_dos(xout,yout) # write dos in file
     fname = "LDOS_"+str(iatom)+".OUT" # name of the file
-    os.replace("DOS.OUT",fname) # save the file
+    shutil.copyfile("DOS.OUT",fname) # save the file
   execute_script("ql-dos-path  ")
 
 

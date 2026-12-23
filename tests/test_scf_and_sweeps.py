@@ -12,6 +12,8 @@
 import contextlib
 import io
 import os
+import subprocess
+import sys
 
 import numpy as np
 import pytest
@@ -152,22 +154,60 @@ def test_fermi_surface_with_default_fields(mode, monkeypatch):
     assert commands
 
 
-def test_parallel_switch_acts_in_both_directions(monkeypatch):
+def test_parallel_switch_acts_on_every_click_in_both_directions(monkeypatch):
+    """With the real pool of pyqula: a click starts it, a second one keeps
+    it, and a click after the switch is turned off closes it."""
     from pyqula import parallel
-    calls = []
-    monkeypatch.setattr(parallel, "cores", 1)
-    def set_cores(n):
-        calls.append(n)
-        parallel.cores = n
-    monkeypatch.setattr(parallel, "set_cores", set_cores)
-    monkeypatch.setattr(os, "cpu_count", lambda: 4)
-    for on in (False, True, True, False):
-        monkeypatch.setattr(qtwrap, "is_parallel_execution", lambda on=on: on)
-        common.check_parallel(qtwrap)
-    assert calls == [4, 1]  # a pool of the right size is kept
+    from pyqula.paralleltk import multiprocess as backend
+    monkeypatch.setattr(os, "cpu_count", lambda: 2)
+    m = import_mode("0d")
+    seen = []
+    click = m.window._with_own_scratch_dir(
+        lambda: seen.append((parallel.cores, backend._pool)))
+    try:
+        for on in (False, True, True, False):
+            qtwrap.set_parallel_execution(on)
+            click()
+    finally:
+        qtwrap.set_parallel_execution(False)
+        click()
+    cores, pools = zip(*seen)
+    assert cores == (1, 2, 2, 1, 1)
+    assert pools[1] is not None and pools[1] is pools[2]  # kept
+    assert pools[0] is None and pools[3] is None
 
 
-def test_vendored_pyqula_is_the_one_imported():
-    import pyqula
+@pytest.mark.parametrize("script", ["interface-pyqt/1d/1d.py",
+                                    "bin/versions/quantum-lattice-pyqt"])
+def test_vendored_pyqula_wins_over_another_one(script, tmp_path):
+    """Another pyqula earlier on the path of the interpreter, as pip puts an
+    installed or an editable one, is not the one a page imports."""
     from _handler_harness import QLROOT
-    assert os.path.realpath(pyqula.__file__).startswith(os.path.join(QLROOT, "pysrc"))
+    other = tmp_path / "pyqula"
+    other.mkdir()
+    (other / "__init__.py").write_text("raise ImportError('the other pyqula')")
+    code = ("import runpy, sys; sys.argv = [%r];"
+            "sys.path.insert(0, %r);"  # as when the script is launched itself
+            "runpy.run_path(sys.argv[0], run_name='page');"
+            "from interfacetk import qlinterface; import pyqula; print(pyqula.__file__)")
+    path = os.path.join(QLROOT, script)
+    env = dict(os.environ, PYTHONPATH=str(tmp_path), QT_QPA_PLATFORM="offscreen")
+    out = subprocess.run([sys.executable, "-c", code % (path, os.path.dirname(path))], env=env,
+                         capture_output=True, text=True, timeout=120)
+    assert out.returncode == 0, out.stderr[-600:]
+    found = os.path.realpath(out.stdout.strip().splitlines()[-1])
+    assert found.startswith(os.path.join(QLROOT, "pysrc")), found
+
+
+def test_every_plotting_script_compiles_without_warnings():
+    import warnings
+    from _handler_harness import QLROOT
+    folder = os.path.join(QLROOT, "utilities")
+    for name in sorted(os.listdir(folder)):
+        path = os.path.join(folder, name)
+        if not os.path.isfile(path): continue
+        with open(path) as f: source = f.read()
+        if not name.endswith(".py") and "python" not in source[:60]: continue
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            compile(source, path, "exec")

@@ -2116,9 +2116,12 @@ move it there rather than copy it.
   the shell's nav panel (`bin/versions/quantum-lattice-pyqt`'s
   `_add_parallel_switch`, same pattern as `_add_interface_theme_switch`/
   `_add_plot_theme_switch`), and `common.py:check_parallel(qtwrap)` reads
-  that flag and calls `pyqula.parallel.set_cores()`. `pickup_hamiltonian()`
-  calls it, so every calculation of every mode follows the switch, in both
-  directions, and a new handler needs nothing. Never write
+  that flag and calls `pyqula.parallel.set_cores()`. The wrapper around every
+  click (`_AppBase._with_own_scratch_dir()`) calls it before the handler, so
+  every button follows the switch, in both directions, and a new handler
+  needs nothing. The exception is the child process of
+  `run_calculation_subprocess()` (Solve SCF in `1d`), which always runs
+  without the pool; pyqula's mean-field loop does not use it. Never write
   `parallel.cores = 1` to turn it off: that leaves the pool of worker
   processes alive and pyqula keeps using it. Defaults to serial. `tbg` used
   to have its own per-mode "Parallelization" combo box, which was removed

@@ -641,10 +641,13 @@ class _AppBase:
         button just clicked must re-establish its own folder before its
         handler runs, in case another page's handler (or another page's
         own construction, which also calls create_folder()) moved the
-        process elsewhere in the meantime."""
+        process elsewhere in the meantime. The shell's serial/parallel
+        switch is applied here too, so that every button follows it."""
         def wrapped(*args,**kwargs):
             if getattr(self,"scratch_dir",None):
                 os.chdir(self.scratch_dir)
+            from . import common # imports pyqula, not needed before a click
+            common.check_parallel(sys.modules[__name__])
             return f(*args,**kwargs)
         return wrapped
 

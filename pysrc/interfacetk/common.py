@@ -986,7 +986,6 @@ def pickup_hamiltonian(qtwrap,initialize,do_scf=False,solve=None):
     manual click would, which matters for 2d.py/3d.py: their solve_scf()
     differs from this file's (tol, identify_symmetry_breaking). Falls back
     to this file's own solve_scf() if not given."""
-    check_parallel(qtwrap) # one core or all of them
     if do_scf and qtwrap.is_checked("do_scf"):
         if not scf_is_current(qtwrap):
             if solve is None: solve = lambda: solve_scf(initialize(),qtwrap)
@@ -1120,8 +1119,8 @@ _pool_folder = None # the folder the live pool of workers was forked in
 def check_parallel(qtwrap):
   """Set pyqula's core count from the shell-wide serial/parallel switch
   (see qtwrap.set_parallel_execution) - a single process-wide setting
-  shared by every mode, rather than a per-mode widget. Called by
-  pickup_hamiltonian(), so every calculation follows the switch. Goes
+  shared by every mode, rather than a per-mode widget. Called before every
+  handler (qtwrap._with_own_scratch_dir()). Goes
   through parallel.set_cores() in both directions: writing parallel.cores=1
   left the pool of worker processes alive, and pyqula kept using it after
   the switch was turned off. A pool that already has the right size is kept,
