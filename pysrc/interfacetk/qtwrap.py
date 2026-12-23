@@ -46,6 +46,7 @@ from PySide6.QtCore import Qt, QThread, QObject, Signal, QTimer
 import sys  # We need sys so that we can pass argv to QApplication
 import numpy as np
 import time
+import functools
 import inspect
 import json
 import importlib.util
@@ -798,6 +799,14 @@ modify = _form_thread_only(_modify_impl)
 set_value = modify
 
 @_form_thread_only
+def scf_fingerprint(page):
+    """The values the page's mean-field solution depends on, see
+    scfterms.scf_fingerprint()"""
+    from . import scfterms # imports qtwrap's own dependencies, not needed before
+    return scfterms.scf_fingerprint(page)
+
+
+@_form_thread_only
 def is_checked(page,name,default=False):
     try:
         obj = getattr(page,name) # get the object
@@ -910,6 +919,21 @@ def find_any_layout_of(widget):
   return None
 
 
+@functools.lru_cache(maxsize=None)
+def _load_scaled(path,width,height,scale):
+  """The image file at the size set_image() asks for. Cached: decoding and
+  scaling the formula PNGs is a third of the time a page takes to build,
+  and every mode shows largely the same terms and buttons."""
+  pixmap = QPixmap(path)
+  if scale is not None:
+    return pixmap.scaled(round(pixmap.width()*scale),round(pixmap.height()*scale),
+            Qt.KeepAspectRatio, Qt.SmoothTransformation)
+  if width and height: # fit into the box, keeping aspect ratio
+    return pixmap.scaled(width, height,
+            Qt.KeepAspectRatio, Qt.SmoothTransformation)
+  return pixmap
+
+
 @_form_thread_only
 def set_image(page,name,path,width=None,height=None,scale=None):
   """Set a certain image.
@@ -934,14 +958,7 @@ def set_image(page,name,path,width=None,height=None,scale=None):
   if label is None:
       print(name,"label not found")
       return
-  pixmap = QPixmap(path)
-  if scale is not None:
-    pixmap = pixmap.scaled(round(pixmap.width()*scale),round(pixmap.height()*scale),
-            Qt.KeepAspectRatio, Qt.SmoothTransformation)
-  elif width and height:
-        # Scale to exact size, keeping aspect ratio (optional)
-    pixmap = pixmap.scaled(width, height,
-            Qt.KeepAspectRatio, Qt.SmoothTransformation)
+  pixmap = _load_scaled(path,width,height,scale)
   _themed_image_labels.append((label,pixmap))
   label.setPixmap(_tint_pixmap(pixmap,_ink_color()))
   # deliberately not label.show(): a term whose field latticeterms.py has

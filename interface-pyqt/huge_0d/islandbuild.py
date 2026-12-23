@@ -7,9 +7,8 @@ island geometry. Every function takes qtwrap explicitly (the interfacetk
 qtwrap module) rather than relying on module-level globals, matching the
 convention used by pysrc/interfacetk/common.py.
 """
-from pyqula import geometry, islands, sculpt
+from pyqula import geometry, islands
 import numpy as np
-import os
 import time
 
 
@@ -22,11 +21,6 @@ LATTICES_0D = {
 }
 
 
-def getfile(name):
-  """Get the name of the file"""
-  return builder.get_object(name).get_filename()
-
-
 def get_geometry0d(qtwrap):
   """ Create a 0d island"""
   get,getbox = qtwrap.get,qtwrap.getbox
@@ -37,20 +31,12 @@ def get_geometry0d(qtwrap):
   gbulk = LATTICES_0D[lattice_name]()  # build a 2d unit cell
   # now scuplt the geometry
   nf = 1+get("island_size")   # get the desired size, in float
-  if getbox("geometry_mode") == "Positions": # generate a perfect island
-    os.system("cp "+getfile("positions_file")+" POSITIONS.OUT")
-    g = geometry.read()
-    g.center()
-    return g
-  elif getbox("geometry_mode") == "Recipe": # generate a perfect island
+  if getbox("geometry_mode") == "Recipe": # the only mode the page offers
     nedges = int(get("nedges")) # number of edges
     angle = get("rotation")*2.*np.pi/360 # angle to rotate
     g = islands.get_geometry(geo=gbulk,n=nf,nedges=nedges,
                                rot=angle,clean=False)
-  elif getbox("geometry_mode") == "Image": # generate from an image
-    print("Direction",getfile("image_path"))
-    g = sculpt.image2island(getfile("image_path"),gbulk,size=int(nf),color="black")
-  else: raise
+  else: raise ValueError("Unknown geometry mode: %r" % getbox("geometry_mode"))
   # clean the island
   g.center() # center the geometry
   print("Total number of atoms =",len(g.r))

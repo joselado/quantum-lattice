@@ -21,7 +21,7 @@ import plotstyle
 plotstyle.apply()
 
 qlroot = os.path.dirname(os.path.realpath(__file__)) + "/.."
-sys.path.append(qlroot + "/pysrc/")
+sys.path.insert(0, qlroot + "/pysrc/") # the vendored pyqula, not another one
 from pyqula import hamiltonians, geometry
 
 parser = argparse.ArgumentParser()

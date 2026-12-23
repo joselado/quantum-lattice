@@ -164,7 +164,10 @@ the Hamiltonian changed since the last solve, it runs the same loop first.
 Then it computes on the self-consistent Hamiltonian. Otherwise it reuses
 the last solution, so a series of plots costs one solve. What counts as a
 change is any term, interaction or convergence field, the lattice, the
-supercell, the Hamiltonian type and the atoms removed with the picker.
+supercell, the Hamiltonian type and the atoms removed with the picker. A
+value written by a sweep and one restored with **Load results** count in the
+same way. A field changed while the loop runs also counts, so the next
+button solves again with the new value.
 Settings of the calculation tabs, such as the k-path or the broadening of a
 DOS, do not trigger a new solve. Turning the switch off and on does not
 either.

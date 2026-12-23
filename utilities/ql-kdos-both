@@ -86,7 +86,7 @@ def getplot(obj):
     plt.xticks([])
     #plt.yticks([])
     
-    plt.xlabel("K-path [2$\pi$]")
+    plt.xlabel(r"K-path [2$\pi$]")
     if i==0: # first one
       plt.ylabel("Energy [t]")
     if i==0:

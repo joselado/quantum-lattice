@@ -174,7 +174,8 @@ come from the k-mesh, and they go away with more k-points.
 
 - The cost grows with the number of layers and the supercell, but a stack
   of four layers in its primitive cell is still cheap. The expensive buttons
-  are the sweep, which repeats a calculation many times, and a
+  are the sweep, which repeats a calculation many times (and solves the
+  mean field at each value when it is switched on), and a
   self-consistent calculation on a large supercell.
 - The interlayer bias acts per unit height, so the same value gives a larger
   potential difference in a thicker stack.

@@ -188,9 +188,6 @@ def solve_scf():
   hard-cancelled via the shell's Cancel control instead of only ever
   finishing or hanging until the app is restarted."""
   qtwrap.run_calculation_subprocess(moddir,"solve_scf",window.scratch_dir)
-  window._scf_dirty = False # mirrors common.mark_scf_solved(), which the
-                             # subprocess's own DictForm accessor can't
-                             # reach (see calc.compute_solve_scf)
 
 
 codeview.build(qtwrap,get_pyqula_code) # "pyqula code" sub-tab

@@ -109,21 +109,6 @@ def initialize():
   return h
 
 
-def show_dos(silent=False):
-  h = pickup_hamiltonian() # get hamiltonian
-  common.get_dos(h,qtwrap,silent=silent)
-
-
-
-
-
-
-
-
-
-
-
-
 def show_structure():
   """Show the lattice of the system"""
   common.show_structure(qtwrap,get_geometry,script="ql-structure --color True --colorcol 2")
@@ -157,71 +142,7 @@ def show_interactive_ldos():
 
 
 
-def modify_exchange_component(i,p):
-    """Set component i (0=x,1=y,2=z) of the "exchange" array field,
-    leaving the other two components untouched - the sweep feature still
-    lets Jx/Jy/Jz be swept independently even though they now share one
-    array widget instead of three scalar ones."""
-    v = qtwrap.get_array("exchange")
-    v[i] = p
-    qtwrap.modify("exchange",qtwrap.array2string(v))
-
-
-def sweep_parameter():
-    """Perform a sweep in a parameter"""
-    pname = getbox("sweep_parameter") # get the parameter
-    ps = np.linspace(get("sweep_initial"),get("sweep_final"),
-               int(get("sweep_steps"))) # parameters
-    def modify(p): # function to change the parameter
-        if pname=="Sublattice imbalance": qtwrap.modify("mAB",p)
-        elif pname=="Antiferromagnetism": qtwrap.modify("mAF",p)
-        elif pname=="Kane-Mele": qtwrap.modify("kanemele",p)
-        elif pname=="Jx": modify_exchange_component(0,p)
-        elif pname=="Jy": modify_exchange_component(1,p)
-        elif pname=="Jz": modify_exchange_component(2,p)
-        elif pname=="Rashba": qtwrap.modify("rashba",p)
-        elif pname=="Haldane": qtwrap.modify("haldane",p)
-        elif pname=="Anti-Haldane": qtwrap.modify("antihaldane",p)
-        elif pname=="s-wave pairing": qtwrap.modify("swave",p)
-        elif pname=="Fermi": qtwrap.modify("fermi",p)
-        else: raise # not implemented
-    cname = getbox("sweep_task") # type of computation
-    out = [] # empty list
-    for p in ps: # loop over the values
-        modify(p) # modify the Hamiltonian
-        h = pickup_hamiltonian() # get hamiltonian
-        if cname=="DOS": 
-            show_dos(silent=True) # compute DOS
-            m = np.genfromtxt("DOS.OUT").transpose() # get dos
-            es,ds = m[0],m[1]
-            for (e,d) in zip(es,ds): # loop over energies
-                out.append([p,e,d])
-        elif cname=="Indirect gap": # compute the gap
-            g = h.get_gap() # compute Gap
-            out.append([p,g]) # store result
-        elif cname=="Chern number": # compute the gap
-            c = h.get_chern(nk=int(np.sqrt(get("topology_nk"))))
-            out.append([p,c]) # store result
-        elif cname=="Eigenvalues": # store the band eigenvalues
-            (ks,es) = h.get_bands() # compute eigenvalues
-            for e in es: out.append([p,e]) # store
-        else: raise
-    np.savetxt("SWEEP.OUT",np.matrix(out)) # store result
-    if cname=="DOS":
-        execute_script("ql-sweep-dos SWEEP.OUT") # remove the file
-    elif cname=="Indirect gap":
-        execute_script("ql-indirect-gap SWEEP.OUT") # remove the file
-    elif cname=="Chern number":
-        execute_script("ql-chern-evolution SWEEP.OUT") # remove the file
-    elif cname=="Eigenvalues":
-        execute_script("ql-sweep-eigenvalues SWEEP.OUT") # remove the file
-    else:
-        execute_script("ql-indirect-gap SWEEP.OUT") # remove the file
-    
-
-
-
-
+sweep_parameter = lambda: common.sweep_parameter(qtwrap,pickup_hamiltonian)
 
 
 # create signals: STANDARD_HANDLERS covers the plain "pickup_hamiltonian
@@ -231,7 +152,6 @@ def sweep_parameter():
 signals = common.wire_standard_signals(qtwrap,pickup_hamiltonian,extra={
   "solve_scf": solve_scf,  # initialize and run
   "show_structure": show_structure,  # show bandstructure
-  "show_dos": show_dos,  # also used by sweep_parameter
   "show_magnetism": show_magnetism,  # show magnetism
   "compute_sweep": sweep_parameter,
   "show_structure_3d": show_structure_3d,

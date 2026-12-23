@@ -46,16 +46,18 @@ build_row()) directly above that switch row - see that module for the
 Spinless/Spinful/Nambu choice it offers and how term visibility/the actual
 Hamiltonian construction respond to it.
 
-Finally, build() wires _scf_dirty tracking (_connect_scf_dirty_tracking()):
-any field that affects Hamiltonian construction - i.e. everything on the
-page except the do_scf switch itself and calculation/plotting-only
-settings (all of which live as sibling tabs of tabWidget_3, alongside the
-"SCF" tab this module already moves out of it) - marks form._scf_dirty
-True. common.pickup_hamiltonian() checks this flag (and whether
-hamiltonian.pkl exists yet) to decide whether it must (re)run solve_scf()
-before handing back the cached mean-field Hamiltonian, so a stale SCF
-solution is never silently reused after a Hamiltonian parameter changes."""
-import inspect
+Finally, scf_fingerprint() collects the value of every field the mean-field
+Hamiltonian depends on - everything on the page except the do_scf switch
+itself and calculation/plotting-only settings (all of which live as sibling
+tabs of tabWidget_3, alongside the "SCF" tab this module already moves out
+of it) - plus the atoms picked for removal. common.run_scf() stores it next
+to the solution it belongs to, and common.pickup_hamiltonian() compares it
+with the page's current one to decide whether the cached mean-field
+Hamiltonian is still the one the page describes. Comparing values, rather
+than flagging edits as they happen, also covers a field a handler writes
+(a parameter sweep), one edited while the solve runs, a loaded session, and
+a selection the atom picker writes after the click that opened it."""
+import os
 from PySide6 import QtWidgets
 from PySide6.QtWidgets import QWidget, QGridLayout, QTabWidget, QHBoxLayout, QVBoxLayout
 from qfluentwidgets import BodyLabel, LineEdit, SwitchButton, ComboBox
@@ -86,25 +88,19 @@ def _is_nonzero(text):
 
 
 def _wire_interaction_field(form, field):
-    """Mark the SCF result stale on every edit, turn the do_scf switch on
-    the moment this field leaves zero - but never turn it back off, so a
+    """Turn the do_scf switch on the moment this field leaves zero - but never turn it back off, so a
     manual "off" sticks even if the field stays non-zero afterwards (see
     this module's docstring) - and bold the field while it's non-zero
-    (termhighlight.apply_highlight()). One listener drives all three,
+    (termhighlight.apply_highlight()). One listener drives both,
     reusing the same _is_nonzero() parse rather than also wiring
     termhighlight.wire_highlight()'s own separate textEdited listener,
     which would parse the same text a second time on every keystroke.
-    Tagged _scf_directly_wired so _connect_scf_dirty_tracking()'s later
-    blanket sweep (which would otherwise also find this same QLineEdit)
-    doesn't connect form._mark_scf_dirty to it a second time, and
-    _term_highlight so qtwrap.load_interface() knows to refresh this
+    Tagged _term_highlight so qtwrap.load_interface() knows to refresh this
     field's highlight after restoring it from a saved interface.json."""
     field._scf_was_nonzero = _is_nonzero(field.text())
-    field._scf_directly_wired = True
     field._term_highlight = True
     termhighlight.apply_highlight(field, field._scf_was_nonzero)
     def on_edit(text, field=field):
-        form._mark_scf_dirty()
         now_nonzero = _is_nonzero(text)
         if now_nonzero and not field._scf_was_nonzero:
             form.do_scf.setChecked(True)
@@ -160,7 +156,6 @@ def build(qtwrap, container="scf_terms_container", grid="gridLayout_10", images=
     tab widget ended up somewhere row/col (-1,-1) of the wrong layout,
     collapsing every row to zero height."""
     form = qtwrap.form
-    _init_scf_state(form)
     placeholder = getattr(form, container)
     parent_widget = placeholder.parentWidget()
     layout = getattr(form, grid)
@@ -181,16 +176,7 @@ def build(qtwrap, container="scf_terms_container", grid="gridLayout_10", images=
     layout.addWidget(tabs, row, col, rowspan, colspan)
     setattr(form, container, tabs)
     _nest_scf_tab(qtwrap)
-    _connect_scf_dirty_tracking(form)
     return tabs
-
-
-def _init_scf_state(form):
-    """form._scf_dirty starts True (nothing has been solved yet this
-    session - see common.pickup_hamiltonian()); form._mark_scf_dirty is
-    the callback every Hamiltonian-affecting widget gets wired to."""
-    form._scf_dirty = True
-    form._mark_scf_dirty = lambda *a: setattr(form, "_scf_dirty", True)
 
 
 def _retire_old_checkbox(form):
@@ -223,9 +209,9 @@ def _build_scf_switch_row(form):
     # save_state()'s "are these output files still fresh" check (qlinterface.py)
     # would keep treating results computed under the old on/off state as
     # current even though they now come from a physically different
-    # Hamiltonian. Deliberately not form._mark_scf_dirty - see this
-    # module's docstring for why toggling the switch itself shouldn't
-    # force an SCF re-solve.
+    # Hamiltonian. The switch is left out of
+    # scf_fingerprint(), since toggling it doesn't by itself invalidate a
+    # solution already found for the current parameters.
     switch.checkedChanged.connect(form._mark_dirty)
 
     row = QWidget(form)
@@ -237,44 +223,43 @@ def _build_scf_switch_row(form):
     return row
 
 
-def _connect_scf_dirty_tracking(form):
-    """Wire every widget that affects Hamiltonian construction to
-    form._mark_scf_dirty - everything on the page except the do_scf
-    switch itself (toggling SCF on/off doesn't, by itself, invalidate a
-    Hamiltonian already solved for the current parameters) and anything
-    inside tabWidget_3 (calculation/plotting-only settings: Bands, DOS,
-    Berry, Chern, QPI, LDOS, ... - the "SCF" tab _nest_scf_tab() already
-    moved out of it, so by this point tabWidget_3 holds only those).
-    Mirrors _AppBase._connect_dirty_tracking()'s isinstance-based walk,
-    but scoped narrower so tweaking a plot setting doesn't force an
-    expensive SCF re-solve on the next click. Skips the interaction
-    (U/V1/V2/J1/J2/J3) fields too - _wire_interaction_field() already
-    wired those directly, so this would otherwise double-connect them."""
+def _affects_scf(form, widget):
+    """Whether `widget` is a field the mean-field Hamiltonian depends on:
+    not the do_scf switch, and not inside tabWidget_3, which by now holds
+    only calculation/plotting settings (Bands, DOS, Chern, QPI, ... - see
+    _nest_scf_tab()), so changing one of those costs no new solve."""
+    if widget is getattr(form, "do_scf", None): return False
     exclude = getattr(form, "tabWidget_3", None)
-    switch = getattr(form, "do_scf", None)
-    def excluded(widget):
-        if widget is switch: return True
-        if getattr(widget, "_scf_directly_wired", False): return True
-        w = widget
-        while w is not None:
-            if w is exclude: return True
-            w = w.parentWidget()
-        return False
-    for name, obj in inspect.getmembers(form):
-        if not isinstance(obj, QtWidgets.QWidget) or excluded(obj): continue
-        if isinstance(obj, QtWidgets.QLineEdit):
-            obj.textEdited.connect(form._mark_scf_dirty)
-        elif isinstance(obj, (QtWidgets.QComboBox,ComboBox)):
-            # qfluentwidgets.ComboBox subclasses QPushButton, not
-            # QComboBox - see qtwrap.py's save_interface()/
-            # _connect_dirty_tracking() comments for the same gotcha.
-            # Without this, changing e.g. "lattice" or "hamiltonian_type"
-            # never marked the SCF result dirty, so pickup_hamiltonian()
-            # could silently keep reusing a stale mean-field solve computed
-            # under a different lattice/Hamiltonian type.
-            obj.activated.connect(form._mark_scf_dirty)
-        elif isinstance(obj, (QtWidgets.QCheckBox, QtWidgets.QRadioButton)):
-            obj.clicked.connect(form._mark_scf_dirty)
+    w = widget
+    while w is not None:
+        if w is exclude: return False
+        w = w.parentWidget()
+    return True
+
+
+def scf_fingerprint(form):
+    """The state of the page a mean-field solution belongs to, as a dict
+    that survives a round trip through JSON: {field name: value} of every
+    field _affects_scf() accepts, and the atoms the picker removed. Reads
+    widgets, so it has to run on the GUI thread (common.scf_fingerprint()
+    takes care of that) - and REMOVE_ATOMS.INFO from this page's own scratch
+    folder. vars(form) holds every field, whether it comes from interface.py
+    or was built at runtime (hybridparts.py's parts 3+ included)."""
+    out = {}
+    for name, obj in list(vars(form).items()):
+        if isinstance(obj, QtWidgets.QLineEdit): value = obj.text()
+        # qfluentwidgets.ComboBox subclasses QPushButton, not QComboBox
+        elif isinstance(obj, (QtWidgets.QComboBox, ComboBox)): value = obj.currentText()
+        elif isinstance(obj, (QtWidgets.QCheckBox, QtWidgets.QRadioButton,
+                              SwitchButton)): value = obj.isChecked()
+        else: continue
+        if _affects_scf(form, obj): out[name] = value
+    if out.get("remove_selected"):
+        try:
+            with open(os.path.join(form.scratch_dir, "REMOVE_ATOMS.INFO")) as f:
+                out["REMOVE_ATOMS.INFO"] = f.read()
+        except OSError: pass # nothing picked yet
+    return out
 
 
 def _nest_scf_tab(qtwrap):

@@ -133,8 +133,7 @@ lattice-family name. `impurity_embedding`/`ribbon_embedding` call it for
 their 0d island / ribbon host. Four modes call it only to filter their
 operator menus (`restrict_widgets=False`, so no term field is hidden):
 `tbg` (constant "Honeycomb", `hamiltonian_type=lambda: "Spinless"` - its
-Hamiltonian always is - and `exclude_items=["valleyberry"]`, which pyqula
-can't compute on its sparse matrix); `tmdc` (no lattice, Nambu exactly when
+Hamiltonian always is); `tmdc` (no lattice, Nambu exactly when
 s-wave pairing is nonzero - `watch=["swave"]` re-filters on each edit -
 and no "sublattice", since NbSe2 has one site per cell); `heavyfermion`
 (its `dos_operator`; its other menus are its own Kondo-lattice lists); and
@@ -300,12 +299,24 @@ modes call into):
   at all, `scfterms.build()` builds one unconditionally. The switch starts
   off, is turned on automatically the instant one of the six interaction
   fields leaves zero (never auto-off, so a manual "off" sticks), and
-  every Hamiltonian-affecting field on the page (everything except
-  calculation/plotting-only tabs under `tabWidget_3` and the switch
-  itself) is wired to set `form._scf_dirty = True`
-  (`_connect_scf_dirty_tracking()`) - `common.pickup_hamiltonian()` reads
-  that flag to decide whether it must silently re-run `solve_scf()` before
-  handing back the cached mean-field Hamiltonian, so a stale SCF solution
+  whether the last solution still belongs to the page is decided by
+  comparing values: `scfterms.scf_fingerprint(form)` collects every
+  Hamiltonian-affecting field (everything except calculation/plotting-only
+  tabs under `tabWidget_3` and the switch itself) plus the atoms picked in
+  `REMOVE_ATOMS.INFO`. `common.run_scf()`, which wraps both the "Solve SCF"
+  button (through `wire_standard_signals()`) and the automatic solve, takes
+  the fingerprint *before* the solve and writes it to
+  `hamiltonian_scf.json` next to `hamiltonian.pkl`;
+  `common.pickup_hamiltonian()` compares it with the page's current one and
+  re-solves if they differ. This replaced an edit-driven `_scf_dirty` flag,
+  which missed every change that does not come from typing: a value a
+  handler writes with `qtwrap.modify()` (the sweep reused one solution at
+  every point), a field edited while the solve ran, "Load results", and the
+  atom picker, which writes its file after the click that opened it. A new
+  field needs no wiring, it only has to be an attribute of the page. A
+  handler must never write its *result* into a `LineEdit` outside
+  `tabWidget_3`, since that would count as a changed parameter (use a
+  label, as `identified_mean_field` does). So a stale SCF solution
   is never reused after a parameter changes. Called once per mode, right
   after `qtwrap.new_page()`, before `common.set_formulas()`/
   `connect_clicks()` — see any of
@@ -389,7 +400,7 @@ modes call into):
   machinery of its own: the relaxed geometry is cached directly by
   `get_relaxed_geometry()`, keyed on the `(cell_size,multilayer_type)`
   tuple that actually determines it, which is simpler than
-  `scfterms.py`'s `_scf_dirty` sweep and can't go stale from a missed wire.
+  `scfterms.py`'s page fingerprint.
   This pattern (runtime `QWidget`/`SwitchButton`/`PushButton` construction
   inline in a `<mode>.py`, not via a shared `interfacetk` module) is the
   right template for a *one-mode* dynamic widget - reach for a shared
@@ -537,8 +548,7 @@ modes call into):
   Green-function DOS has no 0d or 3d form), `dos_operator` follows the DOS
   mode the page shows (`Context.dos_mode`: Green refuses the k-dependent
   valley/Berry/valleyberry/IPR, KPM takes only the projectors None,
-  electron, hole, Bulk, Surface, and Bulk/Surface not on Spinless, where
-  pyqula's projector check fails on the sparse operator), and
+  electron, hole, Bulk, Surface), and
   `operator_chern` drops Valley on a 0d island. These sets were measured by
   calling `get_dos()` on every page x Hamiltonian type x DOS mode x
   operator, not taken from pyqula's messages. `dos_mode` is first in
@@ -620,7 +630,7 @@ modes call into):
   "Term key vs. field object name" gotcha below); `scfterms.py`'s
   `_wire_interaction_field()` calls `apply_highlight()` directly instead
   (folded into its own single `textEdited` handler, alongside its
-  pre-existing SCF-dirty/do_scf-autotoggle logic, rather than adding a
+  do_scf-autotoggle logic, rather than adding a
   second listener), and `hybridparts.py`'s `_add_formula_column()` calls
   `wire_highlight()` on each part's field exactly once (`ensure_built()`
   deliberately does *not* also call it — that field is guaranteed to reach
@@ -1386,10 +1396,7 @@ plan this was built from).
    `qtwrap.run_calculation_subprocess(moddir,"<handler_key>",window.scratch_dir)`
    instead of doing the work directly (`moddir` = that mode's own directory,
    captured once near the top of `<mode>.py`, the same way `1d.py` does).
-   If the handler needs to update page state the subprocess can't reach
-   (e.g. clearing `_scf_dirty` - `DictForm._current_page()` returns itself,
-   which has no such attribute, so `common.mark_scf_solved()`'s
-   `hasattr(page,"_scf_dirty")` check safely no-ops inside the subprocess),
+   If the handler needs to update page state the subprocess can't reach,
    do that in `<mode>.py` right after `run_calculation_subprocess()` returns.
 4. Run `tools/smoke_test.py`, then manually verify: a normal run still
    produces the same result as before migrating; a mid-run cancel (see the
@@ -2024,7 +2031,7 @@ move it there rather than copy it.
   places in `pysrc/interfacetk/` used to check only
   `isinstance(obj,QtWidgets.QComboBox)` when scanning a page's widgets by
   type (`qtwrap.py`'s `_connect_dirty_tracking()` and `save_interface()`,
-  `scfterms.py`'s SCF-dirty-tracking sweep) - each silently skipped every
+  `scfterms.py`'s then SCF-dirty-tracking sweep) - each silently skipped every
   promoted combobox on the page (`lattice`, `hamiltonian_type`,
   `scf_initialization`, `dos_mode`, ...): comboboxes never marked a page
   dirty, never marked an SCF result stale on their own, and were silently
@@ -2109,15 +2116,25 @@ move it there rather than copy it.
   the shell's nav panel (`bin/versions/quantum-lattice-pyqt`'s
   `_add_parallel_switch`, same pattern as `_add_interface_theme_switch`/
   `_add_plot_theme_switch`), and `common.py:check_parallel(qtwrap)` reads
-  that flag to set `pyqula.parallel.cores` before every calculation that
-  calls it. Defaults to serial (`cores = 1`). `tbg` used to have its own
-  per-mode "Parallelization" combo box (`use_parallelization`) driving an
-  identical local `check_parallel()` in `tbg.py` — that widget was removed
-  from `tbg/interface.ui` (regenerate via `tools/convert_ui.sh` after any
-  such removal) and `tbg.py`'s `check_parallel()` now just delegates to
-  `common.check_parallel(qtwrap)`, so the one shell-wide switch governs
-  every mode uniformly. A future mode should never add its own
-  parallelization widget — call `common.check_parallel(qtwrap)` instead.
+  that flag and calls `pyqula.parallel.set_cores()`. `pickup_hamiltonian()`
+  calls it, so every calculation of every mode follows the switch, in both
+  directions, and a new handler needs nothing. Never write
+  `parallel.cores = 1` to turn it off: that leaves the pool of worker
+  processes alive and pyqula keeps using it. Defaults to serial. `tbg` used
+  to have its own per-mode "Parallelization" combo box, which was removed
+  from its `interface.ui`; a future mode should never add one.
+- **`import pyqula` must be the vendored one in every process.** Entry
+  points only append `pysrc/` to `sys.path`, so an installed or editable
+  `pyqula` used to win in the window while `run_calculation.py` ran on the
+  vendored copy. `pysrc/interfacetk/__init__.py` now puts `pysrc/` first,
+  so import something from `interfacetk` before the first `pyqula` import
+  (every mode does, through `qtwrap`). A `ql-*` script that imports pyqula
+  directly inserts `pysrc/` at position 0 itself, as `ql-site-dos` and
+  `ql-band-ldos` do.
+- **The shell imports pyqula in the background.** `Shell.warm_up()` runs
+  `_WarmUp`, a thread that imports `qlinterface` and `common` right after the
+  window opens, under the busy lock. A mode opened meanwhile stays on its
+  "Loading" placeholder and is built when the lock is released.
 - **Never name an `interface.ui` widget after a `QWidget`/`QObject`
   method** (`width`, `height`, `size`, `font`, `pos`, `parent`, `close`,
   `children`, ...) — `pyside6-uic` generates `self.<name> = <WidgetType>(...)`

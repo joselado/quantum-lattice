@@ -71,7 +71,7 @@ for i in range(nkdos):
   py.imshow(z_inter, aspect='auto', origin='lower',cmap = py.get_cmap("hot"), extent = ( minx, maxx, miny, maxy),interpolation='bicubic',vmax=vmax)
   #py.xticks([])
   
-  py.xlabel("K-path [2$\pi$]")
+  py.xlabel(r"K-path [2$\pi$]")
   if i==0: # first one
     py.ylabel("Energy [t]")
   titles = ["Bulk 1","Surface 1","Bulk 2","Surface 2","Interface"]

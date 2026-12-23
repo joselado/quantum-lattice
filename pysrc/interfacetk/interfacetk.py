@@ -16,6 +16,9 @@ def modify_geometry(g,qtwrap):
       print(inds)
       g = g.remove(inds) # remove those atoms
   if qtwrap.is_checked("remove_single_bonded"): # remove single bonds
-      g = g.clean(iterative=True)
+      if len(g.r)>0: g = g.clean(iterative=True)
+  if len(g.r)==0: # pyqula would stop with a division by zero further on
+      raise ValueError("No atoms are left in the structure. Select fewer "
+          "atoms, use a larger supercell, or uncheck Remove single bonds")
   return g # return geometry
 

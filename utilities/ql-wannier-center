@@ -77,7 +77,7 @@ if parity<0:
 else:
   py.title("Trivial")
 py.xlim([min(x),max(x)])
-py.xlabel("Pumping parameter [$2\pi$]")
-py.ylabel("Wannier center [$\pi$]")
+py.xlabel(r"Pumping parameter [$2\pi$]")
+py.ylabel(r"Wannier center [$\pi$]")
 py.show()
 

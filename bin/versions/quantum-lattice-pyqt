@@ -99,6 +99,8 @@ MODES = [
 ]
 
 
+warming_up = False # whether _WarmUp below holds the busy lock
+
 launch_cwd = os.getcwd() # the directory quantum-lattice itself was launched from
 
 
@@ -169,7 +171,8 @@ class _LazyPage(QWidget):
     rather than requiring the user to navigate away and back."""
     if self.real_page is not None: return self.real_page
     if not qtwrap.try_acquire_busy():
-      self._loading_label.setText("Waiting for the current calculation to finish...")
+      self._loading_label.setText("Loading "+self.label+" ..." if warming_up else
+          "Waiting for the current calculation to finish...")
       return self
     try:
       real_page = load_mode(self.mode)
@@ -208,6 +211,19 @@ class _LazyPage(QWidget):
     self.real_page = real_page
     qtwrap.release_busy()
     return real_page
+
+
+class _WarmUp(QThread):
+  """Imports what every mode needs - pyqula, and with it numba, jax and
+  scipy - on a worker thread right after the window opens. It takes about 4
+  seconds, and used to happen on the GUI thread at the first visit to any
+  mode, freezing the window for that long. Runs under the busy lock, so a
+  mode opened meanwhile waits on its placeholder and is built when the
+  imports finish (Shell._retry_pending_page), instead of importing the same
+  modules from a second thread at the same time."""
+  def run(self):
+    try: from interfacetk import qlinterface, common
+    except Exception: traceback.print_exc() # the first mode opened reports it
 
 
 class HomePage(QWidget):
@@ -468,6 +484,26 @@ class Shell(FluentWindow):
     # was running frees up instead.
     qtwrap.on_busy_free(self._retry_pending_page)
 
+  def warm_up(self):
+    """Import pyqula in the background, see _WarmUp"""
+    global warming_up
+    if not qtwrap.try_acquire_busy(): return
+    warming_up = True
+    self._warm_up_thread = _WarmUp() # kept alive while it runs
+    self._warm_up_thread.finished.connect(self._on_warmed_up)
+    self._warm_up_thread.start()
+
+  def wait_warm_up(self):
+    """Let the imports finish when the window is closed within the first
+    seconds: Qt aborts the process if a running QThread is destroyed"""
+    thread = getattr(self,"_warm_up_thread",None)
+    if thread is not None: thread.wait()
+
+  def _on_warmed_up(self):
+    global warming_up
+    warming_up = False
+    qtwrap.release_busy()
+
   def _retry_pending_page(self):
     """Called whenever the busy lock frees up (a handler finished, or a
     deferred page build completed elsewhere). If the page currently shown
@@ -643,7 +679,9 @@ def main():
   shell = Shell()
   shell.resize(1400,800)
   shell.show()
+  shell.warm_up()
   qtwrap.ensure_app().exec()
+  shell.wait_warm_up()
 
 
 if __name__ == "__main__":

@@ -1,4 +1,5 @@
 from __future__ import print_function
+import atexit
 import subprocess
 import os
 import sys
@@ -59,12 +60,20 @@ def get_qlroot():
 
 
 
+def _remove_if_empty(folder):
+  try: os.rmdir(folder) # refuses a folder with files in it
+  except OSError: pass
+
+
 def create_folder():
   """Creates a temporal folder and goes to that one"""
   # tempfile.mkdtemp uses the OS temp dir (respects TMPDIR/TEMP/TMP) and
   # guarantees a unique folder name, so it works the same on Linux, Mac
   # and Windows without a hardcoded "/tmp" or a manual naming loop
   folder = tempfile.mkdtemp(prefix="ql-tmp-")
+  # a page that was opened but never computed anything leaves nothing behind
+  # when the application closes; a folder with results stays
+  atexit.register(_remove_if_empty,folder)
   fs.chdir(folder)  # go to the temporal folder
   return folder  # return the path of the folder
 

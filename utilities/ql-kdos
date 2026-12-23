@@ -82,7 +82,7 @@ py.imshow(z_inter, aspect='auto', origin='lower',cmap = py.get_cmap("hot"), exte
 #py.xticks([])
 #py.yticks([])
 
-py.xlabel("K-path [2$\pi$]")
+py.xlabel(r"K-path [2$\pi$]")
 py.ylabel("Energy [t]")
 
 

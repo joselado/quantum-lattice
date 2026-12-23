@@ -78,7 +78,7 @@ def plot_bands():
   bandstructure = plt.gcf()
   bandstructure.canvas.setWindowTitle('Bandstructure')
 # add the lines in the bandstructure
-  plt.xticks([0.,0.5,1.],["$\Gamma$","$X$","$\Gamma$"])
+  plt.xticks([0.,0.5,1.],[r"$\Gamma$","$X$",r"$\Gamma$"])
 
   return fig
 

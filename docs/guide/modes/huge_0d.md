@@ -48,7 +48,7 @@ The calculation tabs are:
 
 - **Local DOS**: Compute DOS in certain atoms gives the DOS on a list of sites, by KPM, one curve per site next to their average. The sites are typed as indices, or picked with Select atoms. The fields are the number of Chebyshev polynomials, the energy cutoff, the number of energies and the smearing.
 - **Total DOS**: Density of states gives the DOS of the whole island by stochastic KPM, the trace being estimated with random vectors. Iterations is the number of random vectors.
-- **DOS map**: Compute spatially resolved DOS gives the local DOS on every site at one energy, the map that STM measures at that bias. Single shot gives one map at the energy of its tab. Movie computes a map at each energy of a range and saves one image per energy.
+- **DOS map**: Compute spatially resolved DOS gives the local DOS on every site at one energy, the map that STM measures at that bias. Single shot gives one map at the energy of its tab. Movie computes a map at each energy of a range, saves one image per energy, and opens the last one.
 - **DOS in a line**: Compute DOS in a line of atoms gives the local DOS along a line of sites, as a color map of energy and position, like a line of STS spectra. Select path draws the line on the island, Show path draws the sites it kept, and Width accepted is how far from the line a site can be.
 - **Eigenvalues**: Show eigenvalues gives all the levels for fewer than 2000 sites, and otherwise only the Number of eigenvalues closest to zero energy, 40 by default.
 - **Site DOS**: click a site or draw a lasso, and the KPM local DOS of the selection is recomputed.

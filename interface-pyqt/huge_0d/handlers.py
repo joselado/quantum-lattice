@@ -9,10 +9,28 @@ from pyqula import hamiltonians, kpm, dos, ldos, sculpt
 from interfacetk.qlinterface import execute_script
 from interfacetk import latticeterms
 import numpy as np
+import glob
 import os
+import subprocess
+import sys
 import time
 
 import islandbuild
+
+
+def remove_files(pattern):
+  """Remove every file of the scratch folder that matches the pattern"""
+  for name in glob.glob(pattern): os.remove(name)
+
+
+def open_file(path):
+  """Open a file with the default application of the system, without
+  waiting for it"""
+  if sys.platform=="win32": os.startfile(path)
+  else:
+    opener = "open" if sys.platform=="darwin" else "xdg-open"
+    try: subprocess.Popen([opener,path])
+    except OSError: print("Could not open",path) # no such command here
 
 
 def load_hamiltonian():
@@ -33,8 +51,8 @@ def initialize(qtwrap):
   """ Initialize the calculation"""
   get = qtwrap.get
   t0 = time.perf_counter()
-  os.system("rm SELECTED_ATOMS.INFO") # remove the file for the DOS
-  os.system("rm LINE_ATOMS.INFO") # remove the file for the path DOS -
+  remove_files("SELECTED_ATOMS.INFO") # remove the file for the DOS
+  remove_files("LINE_ATOMS.INFO") # remove the file for the path DOS -
                                    # a stale pick from a previous, possibly
                                    # differently-sized island must not be
                                    # silently reused on rebuild
@@ -83,7 +101,7 @@ def show_ldos(qtwrap):
   # now continue in the usual way
   atoms = get_numbers(qtwrap,"LDOS_num_atom")
   ecut = min(abs(get("energy_cutoff_local_dos"))/scale,0.98) # inside [-1,1]
-  os.system("rm LDOS_*") # remove
+  remove_files("LDOS_*") # remove
   for iatom in atoms: # loop over atoms
     if h.has_spin: iatom = iatom*2 # if spinful
     x = np.linspace(-ecut,ecut,int(get("num_ene_ldos")),endpoint=True) # energies
@@ -93,7 +111,7 @@ def show_ldos(qtwrap):
     y = dos.convolve(x,y,delta=get("smearing_local_dos")) # add broadening
     dos.write_dos(x,y) # write dos in file
     fname = "LDOS_"+str(iatom)+".OUT" # name of the file
-    os.system("mv DOS.OUT " + fname) # save the file
+    os.replace("DOS.OUT",fname) # save the file
   execute_script("ql-several-ldos ")
 
 
@@ -149,17 +167,19 @@ def show_spatial_dos(qtwrap):
   if mode_dosmap=="Movie": # do a sweep
     energies = np.linspace(get("mine_movie"),get("maxe_movie"),
                                int(get("stepse_movie")))
-    fof = open("FRAMES.OUT","w") # file with frames
+    remove_files("ENERGY_*") # frames of a previous movie
+    names = [] # data file of each frame
     for energy in energies:
       print("Calculating",energy)
       shot_dos(energy) # calculate
-      name = "ENERGY_"+'{0:.8f}'.format(energy)+"_LDOS.OUT"
-      os.system("mv LDOS.OUT "+name) # save the data
-      execute_script("ql-silent-ldos "+name) # save the image
-      namepng = name+".png" # name of the image
-      fof.write(namepng+"\n") # save the name
-    fof.close() # close file
-    os.system("xdg-open "+namepng) # open the last file
+      names.append("ENERGY_"+'{0:.8f}'.format(energy)+"_LDOS.OUT")
+      os.replace("LDOS.OUT",names[-1]) # save the data
+    with open("FRAMES.OUT","w") as fof: # images, which the script saves
+      for name in names: fof.write(name+".png\n")
+    # one process draws every frame (one per frame started a hundred at
+    # once), and it has to finish before its last image can be opened
+    execute_script("ql-silent-ldos "+" ".join(names),background=False)
+    open_file(names[-1]+".png") # open the last image
 
 
 def show_potential(qtwrap):
@@ -244,7 +264,7 @@ def show_path_dos(qtwrap):
   h.intra = h.intra/scale # normalize
   atoms = np.genfromtxt("PATH.OUT").transpose()[0] # indexes
   atoms = [int(a) for a in atoms] # indexes of the atoms
-  os.system("rm LDOS_*") # clean all the data
+  remove_files("LDOS_*") # clean all the data
   ecut = min(np.abs(get("ecut_path"))/scale,0.98) # maximum energy, inside [-1,1]
   for iatom in atoms: # loop over atoms
     print("Calculating DOS in ",iatom)
@@ -256,7 +276,7 @@ def show_path_dos(qtwrap):
     yout = dos.convolve(xout,yout,delta=get("smearing_path_dos")) # add broadening
     dos.write_dos(xout,yout) # write dos in file
     fname = "LDOS_"+str(iatom)+".OUT" # name of the file
-    os.system("cp DOS.OUT " + fname) # save the file
+    os.replace("DOS.OUT",fname) # save the file
   execute_script("ql-dos-path  ")
 
 
@@ -280,7 +300,7 @@ def show_eigenvalues(qtwrap):
 
 
 def clear_removal():
-  os.system("rm SELECTED.INFO") # remove the file
+  remove_files("SELECTED.INFO") # remove the file
 
 
 def select_atoms():

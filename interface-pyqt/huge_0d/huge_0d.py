@@ -35,9 +35,11 @@ _init_dirty_time = None # window.params_dirty_time() as of the last initialize()
 
 def initialize():
   global _initialized, _init_dirty_time
+  dirty_time = window.params_dirty_time() # before: a field edited while the
+      # Hamiltonian is built has to trigger another build
   handlers.initialize(qtwrap)
   _initialized = True
-  _init_dirty_time = window.params_dirty_time()
+  _init_dirty_time = dirty_time
 
 def _ensure_initialized():
   """Handlers below that read the saved Hamiltonian (handlers.

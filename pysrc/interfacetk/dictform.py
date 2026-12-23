@@ -83,11 +83,8 @@ class DictForm:
         return bool(self._raw(name,default))
 
     def _current_page(self):
-        # common.mark_scf_solved()'s hasattr(page,"_scf_dirty") check is
-        # False for this object, so it correctly no-ops here - the real
-        # page's _scf_dirty is cleared by the caller after a successful
-        # subprocess run instead (see qtwrap.run_calculation_subprocess()'s
-        # callers).
+        # not a QWidget: common.warn() tells the child process from the
+        # window by that
         return self
 
     def __getattr__(self,name):

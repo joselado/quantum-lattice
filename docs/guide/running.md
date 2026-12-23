@@ -25,7 +25,9 @@ next click.
 Every click runs in a working folder that belongs to the page, so two modes
 never mix their results. This folder is in the temporary folder of your
 system, with a name that starts with `ql-tmp-`. It is not a place to keep
-results, see [Saving your work](saving.md).
+results, see [Saving your work](saving.md). The folder of a page where
+nothing was computed is removed when the application closes. The others stay
+until your system cleans its temporary folder.
 
 ## One calculation at a time
 

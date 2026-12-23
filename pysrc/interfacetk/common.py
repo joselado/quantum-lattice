@@ -3,6 +3,7 @@ from . import qtwrap
 from . import hamiltoniantype
 from . import latticeterms
 import contextlib
+import json
 import os
 import numpy as np
 from .qh_interface import *
@@ -85,7 +86,6 @@ def get_bands(h,window):
     kpath = h.geometry.get_default_kpath(nk=int(window.get("nk_bands")))
     num_bands = int(window.get("nbands"))
     if num_bands<1: num_bands = None # all the eigenvalues
-    check_parallel(window) # check if use parallelization
     if op is None: h = h.reduce() # reduce dimensionality if possible
     h.get_bands(operator=op,kpath=kpath,num_bands=num_bands)
     command = "ql-bands --dim "+str(h.dimensionality) 
@@ -115,7 +115,6 @@ def get_surface_dos(h,window):
     delta = window.get("sdos_delta") or 1e-3 # avoid a division by zero below
     new = int(4*ew/delta) # scale as kpoints
     energies = np.linspace(-ew,ew,new) # number of ene
-    kpath = [[i,0.,0.] for i in np.linspace(0.,1.,new)]
     h = h.reduce() # reduce dimensionality if possible
     h.get_surface_kdos(energies=energies,delta=delta)
     command = "ql-sdos --input KDOS.OUT"
@@ -286,7 +285,7 @@ def get_berry2d(h,window):
     opname = window.getbox("topology_operator")
     op = get_operator(h,opname,projector=True) # get operator
     h.get_berry_curvature(nk=nk,operator=op)
-    execute_script("ql-map2d --input BERRY_MAP.OUT --xlabel px --ylabel py --zlabel \Omega --show_cuts False --title 'Berry curvature map'")
+    execute_script("ql-map2d --input BERRY_MAP.OUT --xlabel px --ylabel py --zlabel '$\\Omega$' --show_cuts False --title 'Berry curvature map'")
 
 
 def get_kdos_bands(h,window):
@@ -334,7 +333,7 @@ def get_iets_qdos(h,window):
     if h.dimensionality==1:
         execute_script("ql-dosbands1d --input IETS_QDOS.OUT --title 'IETS (momentum-resolved)'")
     else:
-        execute_script("ql-dosbands --input IETS_QDOS.OUT --zlabel 'Im \\chi' --title 'IETS (momentum-resolved)'")
+        execute_script("ql-dosbands --input IETS_QDOS.OUT --zlabel 'Im $\\chi$' --title 'IETS (momentum-resolved)'")
 
 
 
@@ -388,10 +387,63 @@ def get_iets_ldos(h,window):
     fo.close()
     total = np.array([np.sum(d) for d in ds]) # total (site-summed) IETS vs energy
     dos.write_dos(energies,total,output_file="MULTILDOS/DOS.OUT")
-    execute_script("ql-multildos --title 'Real-space IETS' --zlabel 'Im \\chi' "
+    execute_script("ql-multildos --title 'Real-space IETS' --zlabel 'Im $\\chi$' "
                    "--dlabel 'Total IETS' --dtitle 'Total IETS vs energy'")
 
 
+
+
+# item of the sweep_parameter dropdown (SWEEP_PARAMETERS) -> the term field
+# it writes; an integer selects one component of the exchange vector
+_SWEEP_FIELDS = {"Sublattice imbalance":"mAB","Antiferromagnetism":"mAF",
+    "Kane-Mele":"kanemele","Rashba":"rashba","Haldane":"haldane",
+    "Anti-Haldane":"antihaldane","s-wave pairing":"swave","Fermi":"fermi",
+    "Jx":0,"Jy":1,"Jz":2}
+
+# item of the sweep_task dropdown -> the script that plots SWEEP.OUT
+_SWEEP_SCRIPTS = {"DOS":"ql-sweep-dos","Indirect gap":"ql-indirect-gap",
+    "Chern number":"ql-chern-evolution","Eigenvalues":"ql-sweep-eigenvalues"}
+
+
+def set_sweep_value(qtwrap,pname,p):
+    """Write the value `p` of the swept parameter into its term field.
+    Jx/Jy/Jz share one vector field, "Jx, Jy, Jz": one of its components
+    changes and the other two stay."""
+    field = _SWEEP_FIELDS[pname]
+    if isinstance(field,int):
+        J = [float(x) for x in np.real(qtwrap.get_array("exchange"))]
+        J = (J+[0.,0.,0.])[0:3] # a field with fewer numbers is padded
+        J[field] = float(p)
+        qtwrap.modify("exchange",", ".join(str(x) for x in J))
+    else: qtwrap.modify(field,p)
+
+
+def sweep_parameter(qtwrap,pickup_hamiltonian):
+    """Repeat one calculation while a parameter goes over a range - the
+    Sweep tab of 2d and multilayergraphene. Each value is written into the
+    field of the parameter, so with the mean field on pickup_hamiltonian()
+    solves it again at every point."""
+    get = qtwrap.get
+    pname = qtwrap.getbox("sweep_parameter")
+    task = qtwrap.getbox("sweep_task") # type of computation
+    ps = np.linspace(get("sweep_initial"),get("sweep_final"),
+               int(get("sweep_steps")))
+    out = [] # rows of SWEEP.OUT
+    for p in ps: # loop over the values
+        set_sweep_value(qtwrap,pname,p)
+        h = pickup_hamiltonian()
+        if task=="DOS":
+            get_dos(h,qtwrap,silent=True)
+            es,ds = np.genfromtxt("DOS.OUT",ndmin=2).T[0:2]
+            out += [[p,e,d] for (e,d) in zip(es,ds)]
+        elif task=="Indirect gap": out.append([p,h.get_gap()])
+        elif task=="Chern number":
+            out.append([p,h.get_chern(nk=int(np.sqrt(get("topology_nk"))))])
+        elif task=="Eigenvalues":
+            out += [[p,e] for e in h.get_bands()[1]]
+        else: raise ValueError("Unknown sweep task: %r" % task)
+    np.savetxt("SWEEP.OUT",np.array(out))
+    execute_script(_SWEEP_SCRIPTS[task]+" SWEEP.OUT")
 
 
 def get_chern(h,window):
@@ -403,7 +455,6 @@ def get_chern(h,window):
     execute_script("ql-chern BERRY_CURVATURE.OUT %s" % (opname or "None"))
 
 def get_fermi_surface(h,window):
-    check_parallel(window) # check if use parallelization
     e = window.get("fs_ewindow")
     energies = np.linspace(-e,e,100)
     nk = int(window.get("fs_nk")) # number of kpoints
@@ -421,11 +472,9 @@ def get_fermi_surface(h,window):
 
 
 def get_qpi(h,window):
-    check_parallel(window) # check if use parallelization
     e = window.get("qpi_ewindow")
     energies = np.linspace(-e,e,100)
     nk = int(window.get("qpi_nk")) # number of kpoints
-    numw = int(window.get("qpi_numw")) # number of waves for sparse
     delta = window.get("qpi_delta")
     h = h.reduce() # reduce dimensionality if possible
     h.get_qpi(nk=nk,energies=energies,delta=delta) # compute the QPI
@@ -652,7 +701,6 @@ def solve_scf(h,window):
   # atomic overwrite on both POSIX and Windows, unlike os.rename().
   hscf.save(output_file="hamiltonian.pkl.tmp")
   os.replace("hamiltonian.pkl.tmp","hamiltonian.pkl")
-  mark_scf_solved(window)
 
 
 def solve_scf_identify_symmetry_breaking(h,window):
@@ -702,18 +750,35 @@ def solve_scf_identify_symmetry_breaking(h,window):
   # write atomically - see solve_scf()'s comment for why
   scf.hamiltonian.save(output_file="hamiltonian.pkl.tmp")
   os.replace("hamiltonian.pkl.tmp","hamiltonian.pkl")
-  mark_scf_solved(window)
 
 
-def mark_scf_solved(qtwrap):
-    """Call right after any solve_scf implementation - solve_scf() or
-    solve_scf_identify_symmetry_breaking() - saves its converged
-    Hamiltonian. Clears page._scf_dirty so pickup_hamiltonian() knows the
-    cached result is still valid for the current parameters and won't
-    silently re-solve on the next click."""
-    page = qtwrap._current_page()
-    if hasattr(page,"_scf_dirty"): page._scf_dirty = False
+# the state of the page hamiltonian.pkl was solved for, in the scratch
+# folder next to it (so Save/Load Results carries the two together)
+SCF_FINGERPRINT_FILE = "hamiltonian_scf.json"
 
+
+def run_scf(qtwrap,solve):
+    """Run `solve`, a mode's zero-arg "Solve SCF" handler, and record which
+    state of the page its solution belongs to. The fingerprint is taken
+    before the solve: a field edited while it runs then differs from it, and
+    the next calculation solves again instead of taking the solution of the
+    old value for the new one."""
+    fingerprint = qtwrap.scf_fingerprint()
+    # a solve that dies half way must not leave the previous solution
+    # looking like the one of these parameters
+    if os.path.exists(SCF_FINGERPRINT_FILE): os.remove(SCF_FINGERPRINT_FILE)
+    solve()
+    with open(SCF_FINGERPRINT_FILE,"w") as f: json.dump(fingerprint,f)
+
+
+def scf_is_current(qtwrap):
+    """Whether hamiltonian.pkl is the mean-field solution of the parameters
+    the page shows now"""
+    if not os.path.exists("hamiltonian.pkl"): return False
+    try:
+        with open(SCF_FINGERPRINT_FILE) as f: solved = json.load(f)
+    except (OSError,ValueError): return False
+    return solved==qtwrap.scf_fingerprint()
 
 
 def add_strain(h,window):
@@ -760,7 +825,6 @@ def get_z2(h,window):
 
 
 def get_multildos(h,window):
-    check_parallel(window) # check if use parallelization
     ewin = window.get("multildos_ewindow")
     nrep = int(max([1,window.get("multildos_nrep")]))
     nk = int(max([1,window.get("multildos_nk")]))
@@ -912,26 +976,21 @@ def select_impurity_sites(g,window):
 def pickup_hamiltonian(qtwrap,initialize,do_scf=False,solve=None):
     """Return the working Hamiltonian: if do_scf is enabled for this mode
     and the SCF switch (scfterms.py's "do_scf") is on, (re)run the SCF
-    solve first when nothing has been solved yet this session or a
-    Hamiltonian-affecting parameter changed since the last solve
-    (page._scf_dirty, set by scfterms.py's dirty tracking), then return
-    the saved mean-field result - so the user doesn't have to remember to
-    click "Solve SCF" by hand every time a term changes. Otherwise build
-    fresh every time, as before.
+    solve first unless the last solution belongs to the parameters the page
+    shows now (scf_is_current()), then return the saved mean-field result -
+    so the user doesn't have to remember to click "Solve SCF" by hand every
+    time a term changes. Otherwise build fresh every time, as before.
 
-    `solve`, if given, is the mode's own zero-arg "Solve SCF" button
-    handler (it calls initialize() itself) - pass it so an automatic
-    solve triggered here runs the exact same code a manual click would,
-    which matters for 2d.py/3d.py: their own solve_scf() differs from
-    this file's solve_scf() (adds tol/identify_symmetry_breaking), so
-    defaulting to this file's version here would silently give a
-    different (and overwrite an already-converged) result for those two
-    modes. Falls back to this file's own solve_scf() if not given."""
+    `solve` is the mode's own zero-arg "Solve SCF" button handler (it calls
+    initialize() itself), so an automatic solve runs the exact same code a
+    manual click would, which matters for 2d.py/3d.py: their solve_scf()
+    differs from this file's (tol, identify_symmetry_breaking). Falls back
+    to this file's own solve_scf() if not given."""
+    check_parallel(qtwrap) # one core or all of them
     if do_scf and qtwrap.is_checked("do_scf"):
-        page = qtwrap._current_page()
-        if getattr(page,"_scf_dirty",True) or not os.path.exists("hamiltonian.pkl"):
-            if solve is not None: solve()
-            else: solve_scf(initialize(),qtwrap)
+        if not scf_is_current(qtwrap):
+            if solve is None: solve = lambda: solve_scf(initialize(),qtwrap)
+            run_scf(qtwrap,solve)
         return hamiltonians.load() # load the Hamiltonian
     return initialize() # generate from scratch
 
@@ -974,6 +1033,9 @@ def wire_standard_signals(qtwrap,pickup_hamiltonian,extra=None):
         if hasattr(qtwrap.form,name):
             signals[name] = (lambda fn=fn: fn(pickup_hamiltonian(),qtwrap))
     if extra: signals.update(extra)
+    if "solve_scf" in signals: # remember what the solution was solved for
+        solve = signals["solve_scf"]
+        signals["solve_scf"] = lambda: run_scf(qtwrap,solve)
     return signals
 
 
@@ -1016,11 +1078,6 @@ def select_atoms_removal(get_geometry,script="ql-remove-atoms-geometry"):
     g = get_geometry(modify=False) # get the unmodified geometry
     g.write() # write geometry
     execute_script(script)
-    # sculpting the geometry changes the Hamiltonian modify_geometry()
-    # will build next, even though no form field/signal fires for it -
-    # invalidate any cached SCF result so it gets recomputed on next use
-    page = qtwrap._current_page()
-    if hasattr(page,"_scf_dirty"): page._scf_dirty = True
 
 
 
@@ -1057,13 +1114,23 @@ def show_structure_3d(qtwrap,get_geometry,script="ql-structure3d POSITIONS.OUT")
 
 
 
+_pool_folder = None # the folder the live pool of workers was forked in
+
+
 def check_parallel(qtwrap):
   """Set pyqula's core count from the shell-wide serial/parallel switch
   (see qtwrap.set_parallel_execution) - a single process-wide setting
-  shared by every mode, rather than a per-mode widget."""
-  if qtwrap.is_parallel_execution():
-      parallel.set_cores(os.cpu_count())
-  else: parallel.cores = 1 # single core
+  shared by every mode, rather than a per-mode widget. Called by
+  pickup_hamiltonian(), so every calculation follows the switch. Goes
+  through parallel.set_cores() in both directions: writing parallel.cores=1
+  left the pool of worker processes alive, and pyqula kept using it after
+  the switch was turned off. A pool that already has the right size is kept,
+  unless it was forked in the scratch folder of another page."""
+  global _pool_folder
+  n = os.cpu_count() if qtwrap.is_parallel_execution() else 1
+  if n==parallel.cores and (n==1 or _pool_folder==os.getcwd()): return
+  parallel.set_cores(n)
+  _pool_folder = os.getcwd()
 
 
 
@@ -1286,6 +1353,7 @@ def set_formulas(qtwrap,aliases=None):
         scale = FORMULA_SCALE_MEANFIELD if t in meanfield_terms else FORMULA_SCALE_SINGLE_PARTICLE
         if t not in meanfield_terms: _ensure_formula_image(qtwrap,t) # meanfield
              # images are placed by scfterms.build() itself (images=True)
+        if form.findChild(QtWidgets.QWidget,t+"_image") is None: continue
         qtwrap.set_logo(t+"_image",t+".png",scale=scale)
         tip = TERM_TOOLTIPS.get(t)
         if tip is not None:
@@ -1443,6 +1511,7 @@ def set_calculation_formulas(qtwrap):
     formula_rows = {} # (id(grid layout),source row) -> already-opened new
                        # row below it, shared by buttons in the same row
     for name,key in CALC_FORMULAS.items():
+        if form.findChild(QtWidgets.QWidget,name) is None: continue
         _ensure_button_formula_image(qtwrap,name,formula_rows)
         qtwrap.set_logo(name+"_formula","calc_"+key+".png",scale=FORMULA_SCALE_CALC)
         tip = BUTTON_TOOLTIPS.get(name)
