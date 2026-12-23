@@ -268,7 +268,7 @@ PARAM_TOOLTIPS = {
 "topology_nk": "Density of the k-mesh used to integrate the Berry curvature for the Chern number / Berry-curvature map.",
 "site_dos_nk": "Number of k-points per direction used when recomputing the density of states at the clicked site (the mesh has this many to the power of the dimension).",
 "band_ldos_nk": "Density of the k-point mesh used for the LDOS resolved along the band structure.",
-"nk_iets": "Density of the k-mesh (Brillouin-zone sampling) used in the RPA spin-susceptibility calculation underlying the IETS signal.",
+"nk_iets": "Density of the k-mesh (Brillouin-zone sampling) used in the RPA spin-susceptibility calculation underlying the IETS signal. After a mean-field solve the k-mesh of the SCF is used instead, since the state is self-consistent only on that mesh.",
 "nk_kbands": "Number of k-points used in the KDOS-resolved-along-bands calculation.",
 "multildos_nk": "Density of the k-point mesh used to compute the multi-energy local density of states - a denser mesh gives a smoother LDOS map at higher computational cost.",
 "kdos_mesh": "Number of k-points sampled along the path for the k-resolved density of states.",

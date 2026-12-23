@@ -110,8 +110,7 @@ operators it can project on.
   IPR are not offered with it.
 - **KPM**: the kernel polynomial method projects only on a projector, an
   operator whose square is itself. So with KPM the operator menu offers
-  None, electron, hole, Bulk and Surface, and Bulk and Surface only for a
-  spinful or Nambu Hamiltonian.
+  None, electron, hole, Bulk and Surface.
 
 When we go back to ED, the operator we picked before comes back.
 

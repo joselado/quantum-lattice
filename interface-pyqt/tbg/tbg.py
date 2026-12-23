@@ -25,12 +25,10 @@ select_atoms_removal = lambda: common.select_atoms_removal(get_geometry,script="
 pickup_hamiltonian = lambda: common.pickup_hamiltonian(qtwrap,initialize)
 
 # filters the operator menu only (this page has no restricted term field):
-# initialize() always builds a spinless, honeycomb-derived Hamiltonian, and
-# pyqula can't compute valleyberry on its sparse matrix
+# initialize() always builds a spinless, honeycomb-derived Hamiltonian
 from interfacetk import latticeterms
 latticeterms.connect(qtwrap,lambda: "Honeycomb",dimensionality=2,
-    hamiltonian_type=lambda: "Spinless",restrict_widgets=False,
-    exclude_items=["valleyberry"])
+    hamiltonian_type=lambda: "Spinless",restrict_widgets=False)
 
 qtwrap.set_combobox("multilayer_type",
         cs=["Twisted bilayer",
@@ -196,23 +194,11 @@ def initialize():
 
 
 
-def check_parallel():
-  """Delegates to the shell-wide serial/parallel switch (see
-  common.check_parallel) - superseded by the shell's single nav-panel
-  switch, no longer this mode's own "Parallelization" combo box."""
-  common.check_parallel(qtwrap)
-
-
-
-
-  
-
 def show_dos():
   h = pickup_hamiltonian()  # get the hamiltonian
   nk = int(round(np.sqrt(get("nk_dos"))))
   delta = get("delta_dos") or 1e-3 # avoid a division by zero below
   scale = 10.0 # scale for KPM
-  check_parallel() # check if there is parallelization
   name = qtwrap.getbox("mode_dos") # mode of the DOS
   if name=="KPM":
     h.get_dos(mode="KPM",nk=nk,ntries=1,scale=scale,delta=5*delta,

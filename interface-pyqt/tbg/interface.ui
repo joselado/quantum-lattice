@@ -415,10 +415,10 @@
           <item row="3" column="1">
            <widget class="LineEdit" name="multildos_numw">
             <property name="toolTip">
-             <string>Number of wavefunctions computed around E=0 to calculate the LDOS</string>
+             <string>Number of wavefunctions computed first around the middle of the energy window. More are added at each k-point until the window is covered, so a number that covers it from the start is the fastest</string>
             </property>
             <property name="text">
-             <string>20</string>
+             <string>30</string>
             </property>
            </widget>
           </item>

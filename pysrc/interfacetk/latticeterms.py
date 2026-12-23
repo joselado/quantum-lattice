@@ -294,8 +294,7 @@ def _scf_guess_items(form):
 # by calling the DOS of every page, Hamiltonian type, DOS mode and operator:
 # pyqula's Green-function DOS exists only for 1d and 2d Hamiltonians and
 # needs an operator with a matrix that does not depend on k; its KPM DOS
-# only takes a projector (and its projector check fails on the sparse
-# bulk/edge operator of a spinless Hamiltonian, a pyqula bug to report).
+# only takes a projector.
 _GREEN_DOS_REFUSES = {"valley", "berry", "valleyberry", "ipr"}
 _KPM_DOS_TAKES = {"none", "electron", "hole", "bulk", "surface"}
 
@@ -303,9 +302,7 @@ _KPM_DOS_TAKES = {"none", "electron", "hole", "bulk", "surface"}
 def _dos_operator_rule(item):
     def rule(c):
         if c.dos_mode == "Green": return item not in _GREEN_DOS_REFUSES
-        if c.dos_mode == "KPM":
-            if item not in _KPM_DOS_TAKES: return False
-            if item in ("bulk", "surface"): return c.hamiltonian_type != "Spinless"
+        if c.dos_mode == "KPM": return item in _KPM_DOS_TAKES
         return True
     return rule
 

@@ -107,10 +107,10 @@ def test_operators_follow_the_dimensionality():
 
 
 def test_pages_without_a_hamiltonian_type_selector():
-    # tbg is always spinless, and pyqula can't do valleyberry on its sparse
-    # Hamiltonian; tmdc offers the hole projector only with s-wave pairing
+    # tbg is always spinless and honeycomb-derived; tmdc offers the hole projector only with s-wave pairing
     tbg = _offered(import_mode("tbg"), "bands_color")
-    assert not {"sx", "sy", "sz", "hole", "valleyberry"} & tbg
+    assert not {"sx", "sy", "sz", "hole"} & tbg
+    assert {"valley", "berry", "valleyberry"} <= tbg
     m = import_mode("tmdc")
     assert "hole" not in _offered(m, "dos_operator")
     assert "sublattice" not in _offered(m, "dos_operator")

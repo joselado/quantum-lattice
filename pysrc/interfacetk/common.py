@@ -317,8 +317,12 @@ def get_iets_qdos(h,window):
     get = window.get
     energies = np.linspace(0.,get("window_iets"),int(get("ne_iets")))
     nq = int(get("nq_iets"))
+    # a mean-field state is self-consistent only on the k-mesh of its loop,
+    # which h.nk remembers, and pyqula refuses any other one: nk=None takes
+    # it. The field of the page is for a Hamiltonian from no loop
+    nk = None if getattr(h,"nk",None) is not None else int(get("nk_iets"))
     qout,es,chimap = h.get_qdos_iets(energies=energies,nq=nq,
-                nk=int(get("nk_iets")),delta=get("delta_iets"))
+                nk=nk,delta=get("delta_iets"))
     fo = open("IETS_QDOS.OUT","w") # open file
     for iq in range(len(chimap)): # loop over q-points
       for (ie,ce) in zip(es,chimap[iq]): # loop over energies
@@ -403,7 +407,9 @@ def get_fermi_surface(h,window):
     e = window.get("fs_ewindow")
     energies = np.linspace(-e,e,100)
     nk = int(window.get("fs_nk")) # number of kpoints
-    numw = int(window.get("fs_numw")) # number of waves for sparse
+    # no page has the number-of-states field today, and a missing one reads
+    # 0: None means all of them, since pyqula refuses to compute no states
+    numw = int(window.get("fs_numw")) or None
     delta = window.get("fs_delta")
     operator = window.getbox("fs_operator")
     # only without an operator - see get_dos()

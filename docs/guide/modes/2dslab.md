@@ -39,10 +39,10 @@ specific to a film:
   energies, and its sign sets the direction: a positive value puts the surface sites, which
   have fewer neighbors, below the bulk ones, and a negative value puts them above.
 - In-plane B field is an orbital magnetic field $B$ parallel to the film. It enters as a
-  Peierls phase $e^{i 4\pi B z (\Delta x \sin\pi\phi - \Delta y \cos\pi\phi)}$ on each
+  Peierls phase $e^{i 2\pi B z (\Delta x \sin\pi\phi - \Delta y \cos\pi\phi)}$ on each
   hopping, where $z$ is the height of the center of the bond and $\Delta x$, $\Delta y$ its
-  in-plane components, meaning that the phase grows with the height in the film. A film with
-  all its sites at one height feels no in-plane field.
+  in-plane components, meaning that the phase grows with the height in the film. $B$ is in
+  flux quanta per unit area. A film with all its sites at one height feels no in-plane field.
 - In-plane B field angle is the direction $\phi$ of that field in the plane, in units of
   $\pi$, so 0.5 turns the field by 90 degrees.
 

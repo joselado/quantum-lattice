@@ -98,8 +98,11 @@ The tabs of this mode are:
   separate the sites by their height.
 - **Single LDOS**: the local density of states at one energy, shown as a map
   over a few moiré cells.
-- **LDOS**: the local density of states at several energies, built from the
-  **Number of waves** states closest to zero energy.
+- **LDOS**: the local density of states at several energies. At each k-point it
+  computes the **Number of waves** states closest to zero energy, and adds more
+  until the energy window is covered. As a result this field changes the cost
+  and not the result, and it is fastest when it covers the window from the
+  start.
 - **DOS**: the density of states, in two modes. "Lowest" keeps only the
   **Number of waves** eigenvalues closest to zero energy, so it is cheap and
   correct only around zero. "KPM" uses the kernel polynomial method over the
@@ -191,5 +194,5 @@ bilayer.
   when you change the interlayer hopping or the bias, only when you change
   the cell size or the multilayer type.
 - The Hamiltonian is spinless and honeycomb, so the spin operators are never
-  offered, and the valley Berry curvature operator is not offered either,
-  since it cannot be computed for this kind of large sparse Hamiltonian.
+  offered. The valley, Berry curvature and valley Berry curvature operators
+  always are.
