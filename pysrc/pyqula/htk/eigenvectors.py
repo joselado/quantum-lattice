@@ -4,6 +4,7 @@ from .. import gpu
 from ..klist import kmesh
 import numpy as np
 import scipy.sparse.linalg as slg
+from scipy.sparse import coo_matrix
 
 def hk_matrix_batch(f,ks):
   """Evaluate a Hamiltonian generator f at every k in ks and stack the
@@ -14,6 +15,8 @@ def hk_matrix_batch(f,ks):
   as a scipy sparse matrix (which numba cannot handle)."""
   if not hasattr(ks,"__len__"): ks = list(ks) # a generator of k-points
   if len(ks)==0: return np.array([],dtype=np.complex128) # nothing to stack
+  out = bloch_sum_batch(f,ks)
+  if out is not None: return out
   # filled in place: a list of the matrices copied by np.array held the
   # whole stack twice
   m0 = algebra.todense(f(ks[0])) # the first matrix gives the shape
@@ -21,6 +24,38 @@ def hk_matrix_batch(f,ks):
   out[0] = m0
   for i in range(1,len(ks)): out[i] = algebra.todense(f(ks[i]))
   return out
+
+
+def bloch_sum_batch(f,ks):
+  """H(k) at every k of ks as one dense stack, sum_d exp(2 pi i k.d) M_d,
+  for a generator that carries its hopping matrices M_d and vectors d: one
+  matrix product for dense matrices (htk.bloch.bloch_matrix_generator sets
+  f.bloch_data), and the entries of each matrix times its phases for
+  sparse ones (multicell.hk_gen sets f.sparse_bloch_data). Calling f once
+  per k costs a Python call and a numba call per point, 40% of building
+  and diagonalizing H(k) of a honeycomb cell, where each diagonalization
+  is cheap, and for sparse matrices one sparse sum per hopping and point.
+  None when f carries no hoppings, or ks is not a real array of points
+  with at least the coordinates f uses, so the caller goes through f
+  point by point"""
+  dense = getattr(f,"bloch_data",None)
+  data = getattr(f,"sparse_bloch_data",None) if dense is None else dense
+  if data is None: return None
+  ms,ds = data
+  ks = np.asarray(ks)
+  if ks.ndim!=2 or np.iscomplexobj(ks) or ks.shape[1]<ds.shape[1]:
+      return None # f itself handles (or refuses) these
+  ks = np.asarray(ks[:,0:ds.shape[1]],dtype=np.float64)
+  phases = np.exp(2j*np.pi*(ks@ds.T)) # (nk,nd)
+  n = ms[0].shape[0]
+  if dense is not None: # one matrix product
+      return (phases@ms.reshape(len(ms),n*n)).reshape(len(ks),n,n)
+  out = np.zeros((len(ks),n*n),dtype=np.complex128)
+  for (i,m) in enumerate(ms):
+      m = coo_matrix(m) # a new object, the matrix of f is not modified
+      m.sum_duplicates() # each entry once, += below keeps only the last
+      out[:,m.row.astype(np.int64)*n+m.col] += phases[:,i:i+1]*m.data
+  return out.reshape(len(ks),n,n)
 
 
 # Matrix entries of H(k) that the CPU route holds at once. The stack of
@@ -44,12 +79,30 @@ def bloch_chunks(f,ks):
 
 
 def get_eigenvectors(h,nk=10,kpoints=False,k=None,sparse=False,
-        numw=None,energy=0.0):
+        numw=None,energy=0.0,solver=None,reach=None):
+  """Eigenvalues and eigenvectors, as rows, at one k-point or on a k-mesh.
+  With numw only the numw states nearest energy, from the given solver of
+  algebra.partial_eigh, and with reach as many more as there are closer to
+  energy than reach, see algebra.window_eigh"""
   from scipy.sparse import csc_matrix as csc
+  if getattr(h,"non_hermitian",False): # a Hermitian solver reads one
+    # triangle of H
+    raise ValueError("get_eigenvectors diagonalizes a Hermitian H(k); a "
+            "non-Hermitian Hamiltonian needs its left and right states, "
+            "densitymatrix.biorthogonal_eigenstates, or h.get_bands() for "
+            "its complex bands")
   if numw is not None: sparse = True
+  if sparse and numw is None:
+    raise ValueError("the sparse diagonalization of get_eigenvectors needs "
+            "numw, the number of states nearest to energy; got sparse=True "
+            "with numw=None")
+  def nearest_states(m): # orthonormal, whole degenerate levels
+    if reach is None: return algebra.partial_eigh(csc(m),numw,sigma=energy,
+            solver=solver)
+    return algebra.window_eigh(csc(m),numw,energy,reach,solver=solver)
   if h.dimensionality==0:
     if not sparse: vv = algebra.eigh(h.intra)
-    if sparse: vv = algebra.partial_eigh(csc(h.intra),numw,sigma=energy)
+    if sparse: vv = nearest_states(h.intra)
     vecs = np.array([v for v in vv[1].transpose()])
     if kpoints: return vv[0],vecs,np.array([[0.,0.,0.] for e in vv[0]])
     else: return vv[0],vecs
@@ -76,9 +129,7 @@ def get_eigenvectors(h,nk=10,kpoints=False,k=None,sparse=False,
         return eigvals,eigvecs
     # sparse Hamiltonians, eigsh may return a different number of
     # eigenstates per k-point, so they are unpacked one by one
-    fk = lambda k: algebra.partial_eigh(csc(f(k)),numw,
-            sigma=energy) # orthonormal, whole degenerate levels
-    vvs = parallel.pcall(fk,kp)
+    vvs = parallel.pcall(lambda k: nearest_states(f(k)),kp)
     nume = sum([len(v[0]) for v in vvs]) # number of eigenvalues calculated
     eigvecs = np.zeros((nume,h.intra.shape[0]),dtype=np.complex128) # eigenvectors
     eigvals = np.zeros(nume) # eigenvalues
@@ -122,6 +173,34 @@ def _parallel_diagonalization_numba(hks):
     return es,ws
 
 
+@jit(nopython=True,parallel=True,cache=True)
+def _parallel_diagonalization_real(hks):
+    """_parallel_diagonalization_numba for a stack of real symmetric
+    matrices: the real driver, with the eigenvectors stored as complex
+    numbers, as the complex kernel returns them"""
+    n = hks.shape[1] # size of the Hamiltonian
+    nh = hks.shape[0] # number of Hamiltonians
+    es = np.zeros((nh,n),dtype=np.float64) # storage for eigenenergies
+    ws = np.zeros((nh,n,n),dtype=np.complex128) # storage for eigenvectors
+    for i in prange(nh): # loop over Hamiltonians
+        e,w = nlg.eigh(hks[i,:,:]) # diagonalize this Hamiltonian
+        es[i,:] = e[:] # store
+        ws[i,:,:] = w[:,:] # store
+    return es,ws
+
+
+def _real_stack(hks):
+    """The real part of hks when every entry of it is exactly real, else
+    None. A Hamiltonian with no magnetic field, no spin-orbit coupling and
+    real hoppings is real at the k-points of a 0d system (and at the
+    time-reversal invariant ones of a crystal), and the real eigh is
+    4.7 times faster than the complex one at 1296 states"""
+    hks = np.asarray(hks)
+    if not np.iscomplexobj(hks): return np.ascontiguousarray(hks,dtype=np.float64)
+    if np.any(hks.imag): return None
+    return np.ascontiguousarray(hks.real)
+
+
 
 
 @jit(nopython=True,parallel=True,cache=True)
@@ -140,7 +219,10 @@ def _peigvalsh_numba(hks):
 # double precision however large the batch, measured on a GTX 1060 (see
 # documentation/gpu_porting_plan.md): the solves are too small to fill the
 # card and the host-device transfers are not amortized. So the device is
-# used only from here up, even under pyqula.gpu.set_gpu(True)
+# used only from here up, even under pyqula.gpu.set_gpu(True). On an RTX
+# A2000 the double precision device loses at every size up to 288 too,
+# while the fused kernels behind the same gate win on an A100; the value is
+# kept and the question is open (the December 2026 section of that file)
 gpu_min_dimension = 32
 
 
@@ -160,22 +242,92 @@ def parallel_diagonalization(hks,eigh_prec="double"):
     again on a consumer card, at ~1e-6 relative eigenvalue error, which is
     fine for a density of states or a band structure and not for anything
     differencing eigenvectors. The CPU kernel is double precision only"""
+    if isinstance(hks,(list,tuple)): hks = np.asarray(hks) # of matrices
     if _on_gpu(hks):
         from .eigenvectorsjax import peigh_gpu
         return peigh_gpu(hks,prec=eigh_prec)
+    real = _real_stack(hks) # an exactly real stack takes the real driver
+    if real is not None: return _parallel_diagonalization_real(real)
     return _parallel_diagonalization_numba(hks)
 
 
 peigh = parallel_diagonalization # alias
 
 
+# Diagonalizing one spin at a time
+#
+# In a spinful Hamiltonian the index is 2i+s, with i the orbital and s the
+# spin. When every spin points along z and nothing flips a spin (no Rashba
+# term, no field or exchange away from z), H(k) has no entry between an
+# even and an odd index, so it is two matrices of half the size, one per
+# spin. Two eigh of dimension N cost about a quarter of one of dimension
+# 2N: for a complex H(k) 4.8 times less at 1296 states, 2.7 at 144 and 1.2
+# below 64, and for a real one 2.8 times less at 1296 states. Only the
+# mean-field loop under collinear=True comes here (scftk.spinspin), since
+# the eigenvectors come back per spin and not as those of H(k).
+
+
+def spin_flip_norm(hks):
+    """The size of the entries of a stack of matrices that couple spin up
+    with spin down, and the scale it is compared with. The size is the
+    largest Frobenius norm, over the matrices of the stack, of the entries
+    between an even and an odd index. The Frobenius norm bounds the
+    spectral norm, so dropping those entries moves no eigenvalue by more
+    than it. The scale is max(1, largest |entry| of the stack)"""
+    hks = np.asarray(hks)
+    ud,du = hks[...,0::2,1::2],hks[...,1::2,0::2] # up-down and down-up
+    norm2 = np.sum(ud.real**2+ud.imag**2,axis=(-2,-1)) \
+            + np.sum(du.real**2+du.imag**2,axis=(-2,-1))
+    return np.sqrt(np.max(norm2)),max(1.,np.max(np.abs(hks)))
+
+
+def require_spin_blocks(hks,what="the Hamiltonian"):
+    """Raise unless the stack of matrices hks has no entry between spin up
+    and spin down, up to limits.degeneracy_tolerance times its scale (see
+    spin_flip_norm). what names the matrix in the message"""
+    from ..limits import degeneracy_tolerance
+    norm,scale = spin_flip_norm(hks)
+    if norm>degeneracy_tolerance*scale:
+        raise ValueError("collinear=True needs every spin along z, and "
+            +str(what)+" couples spin up with spin down: its spin-flip "
+            "entries have norm %.2e, above the threshold %.0e. A Rashba "
+            "term, an exchange or Zeeman field away from z, or a mean "
+            "field with moments away from z brings such entries. Drop "
+            "collinear=True to solve such a state"
+            % (norm,degeneracy_tolerance*scale))
+
+
+def peigh_spin_blocks(hks,eigh_prec="double"):
+    """Eigenvalues and eigenvectors of a stack (nk,2N,2N) of matrices with
+    no entry between spin up and spin down, one spin at a time. Returns es
+    of shape (2,nk,N) and ws of shape (2,nk,N,N): es[s] and ws[s] are those
+    of spin s, with the eigenvectors in columns and on the orbitals of
+    that spin, as parallel_diagonalization gives them for each block. The
+    two spins go through parallel_diagonalization as one stack, so an
+    exactly real stack takes the real driver. The caller checks the
+    spin-flip entries first, see require_spin_blocks"""
+    hks = np.asarray(hks)
+    nk,n = hks.shape[0],hks.shape[1]
+    if n%2!=0:
+        raise ValueError("a spinful matrix has an even dimension, got "
+                +str(n))
+    blocks = np.empty((2*nk,n//2,n//2),dtype=hks.dtype)
+    blocks[:nk] = hks[:,0::2,0::2] # spin up
+    blocks[nk:] = hks[:,1::2,1::2] # spin down
+    es,ws = parallel_diagonalization(blocks,eigh_prec=eigh_prec)
+    return es.reshape(2,nk,n//2),ws.reshape(2,nk,n//2,n//2)
+
+
 def peigvalsh(hks,eigh_prec="double"):
     """Eigenvalues of many matrices at once, the eigenvector-free
     counterpart of parallel_diagonalization -- see there for the backend
     and precision"""
+    if isinstance(hks,(list,tuple)): hks = np.asarray(hks) # of matrices
     if _on_gpu(hks):
         from .eigenvectorsjax import peigvalsh_gpu
         return peigvalsh_gpu(hks,prec=eigh_prec)
+    real = _real_stack(hks) # an exactly real stack takes the real driver
+    if real is not None: return _peigvalsh_numba(real)
     return _peigvalsh_numba(hks)
 
 
@@ -210,11 +362,11 @@ def bloch_on_gpu(f):
 def peigh_bloch(f,ks,eigh_prec="double"):
     """Eigenvalues and eigenvectors of the Bloch Hamiltonian f at every k
     in ks, as parallel_diagonalization returns them"""
+    if not hasattr(ks,"__len__"): ks = list(ks) # a generator of k-points
     data = bloch_on_gpu(f)
     if data is not None:
         from .eigenvectorsjax import peigh_bloch_gpu
         return peigh_bloch_gpu(data[0],data[1],ks,prec=eigh_prec)
-    if not hasattr(ks,"__len__"): ks = list(ks) # a generator of k-points
     chunks = bloch_chunks(f,ks)
     if len(chunks)<2: # the whole k-mesh in one piece
         return parallel_diagonalization(hk_matrix_batch(f,ks),
@@ -230,14 +382,49 @@ def peigh_bloch(f,ks,eigh_prec="double"):
     return es,ws
 
 
+def peigh_bloch_spin_blocks(f,ks,what="the Hamiltonian with its mean field"):
+    """peigh_spin_blocks of the Bloch Hamiltonian f at every k in ks, on
+    the CPU. Raises if H(k) couples spin up with spin down at some k (see
+    require_spin_blocks, which what is handed to)"""
+    if not hasattr(ks,"__len__"): ks = list(ks) # a generator of k-points
+    es,ws = None,None
+    for c in bloch_chunks(f,ks): # one piece of the k-mesh at a time
+        hks = hk_matrix_batch(f,ks[c])
+        require_spin_blocks(hks,what)
+        e,w = peigh_spin_blocks(hks)
+        if es is None: # the output, filled in place
+            es = np.empty((2,len(ks))+e.shape[2:],dtype=e.dtype)
+            ws = np.empty((2,len(ks))+w.shape[2:],dtype=w.dtype)
+        es[:,c],ws[:,c] = e,w
+    return es,ws
+
+
+def peigvalsh_bloch_spin_blocks(f,ks,
+        what="the Hamiltonian with its mean field"):
+    """Eigenvalues of each spin of the Bloch Hamiltonian f at every k in
+    ks, of shape (2,nk,N), the eigenvector-free counterpart of
+    peigh_bloch_spin_blocks. Pooled, they are the spectrum of H(k)"""
+    if not hasattr(ks,"__len__"): ks = list(ks) # a generator of k-points
+    es = []
+    for c in bloch_chunks(f,ks): # one piece of the k-mesh at a time
+        hks = np.asarray(hk_matrix_batch(f,ks[c]))
+        require_spin_blocks(hks,what)
+        nk,n = hks.shape[0],hks.shape[1]
+        blocks = np.empty((2*nk,n//2,n//2),dtype=hks.dtype)
+        blocks[:nk] = hks[:,0::2,0::2] # spin up
+        blocks[nk:] = hks[:,1::2,1::2] # spin down
+        es.append(np.asarray(peigvalsh(blocks)).reshape(2,nk,n//2))
+    return np.concatenate(es,axis=1)
+
+
 def peigvalsh_bloch(f,ks,eigh_prec="double"):
     """Eigenvalues of the Bloch Hamiltonian f at every k in ks, the
     eigenvector-free counterpart of peigh_bloch"""
+    if not hasattr(ks,"__len__"): ks = list(ks) # a generator of k-points
     data = bloch_on_gpu(f)
     if data is not None:
         from .eigenvectorsjax import peigvalsh_bloch_gpu
         return peigvalsh_bloch_gpu(data[0],data[1],ks,prec=eigh_prec)
-    if not hasattr(ks,"__len__"): ks = list(ks) # a generator of k-points
     chunks = bloch_chunks(f,ks)
     if len(chunks)<2: # the whole k-mesh in one piece
         return peigvalsh(hk_matrix_batch(f,ks),eigh_prec=eigh_prec)

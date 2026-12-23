@@ -268,27 +268,6 @@ def index(h,n=[0]):
 
 
 
-def rfunction2operator(h,f):
-    """Given a function that takes a position, return the operator"""
-    n = len(h.geometry.r)
-    val = [f(ri) for ri in h.geometry.r]
-    inds = range(n)
-    m = csc((val,(inds,inds)),shape=(n,n),dtype=np.complex128)
-    return h.spinless2full(m) # return matrix
-
-
-def density2operator(h,d):
-    """Given a function that takes a position, return the operator"""
-    n = len(h.geometry.r)
-    if len(d)!=n:
-        raise ValueError("the density must have one value per site")
-    inds = range(n)
-    m = csc((d,(inds,inds)),shape=(n,n),dtype=np.complex128)
-    return h.spinless2full(m) # return matrix
-
-
-
-
 def operator2list(operator):
   """Convert an input operator in a list of operators"""
   if operator is None: # no operator given on input
@@ -404,7 +383,38 @@ def vev_operator(h,op):
 
 
 def get_bulk(h,fac=0.8):
-    """Return the bulk operator"""
+    """Return the bulk operator, the projector on the sites away from the
+    edges (see _bulk_sites). A system with no such site, two layers or a
+    ribbon two rows wide, has no bulk, and is refused rather than given a
+    projector on no state, whose DOS would be zero"""
+    out,dr,coordinate = _bulk_sites(h,fac=fac)
+    if np.max(out)==0.:
+        nd = len(np.unique(np.round(dr,8))) # distinct values across
+        if h.dimensionality==0: window = " is at most fac="+str(fac)
+        else: window = " lies within fac/2="+str(fac/2.)+" of its mean"
+        raise ValueError("this "+str(h.dimensionality)+"d system has no "
+            "bulk sites: the bulk operator measures "+coordinate+", on the "
+            "scale where the edges are at 0 and 1, and keeps the sites where "
+            "it"+window+". The "
+            +str(len(dr))+" sites take only "+str(nd)+" distinct values of "
+            "it, none of them inside that window. A ribbon or a film with "
+            "at least three rows or layers has a bulk, and a larger fac "
+            "keeps more sites")
+    return _bulk_matrix(h,out)
+
+
+def _bulk_matrix(h,out):
+    """The projector with the site weights out (0 or 1)"""
+    from scipy.sparse import diags
+    n = len(out) # number of sites
+    out = diags([out],offsets=[0],shape=(n,n),dtype=np.complex128) # create matrix
+    m = h.spinless2full(out) # return this matrix
+    return m@m # return the square
+
+
+def _bulk_sites(h,fac=0.8):
+    """1 on the bulk sites and 0 on the edge ones, the coordinate that
+    separates them, scaled to [0,1], and the name of that coordinate"""
     # the positions measured from their center, in a copy: centering the
     # geometry in place moved the caller's sites, and the radii were taken
     # from the positions read before it
@@ -442,15 +452,13 @@ def get_bulk(h,fac=0.8):
     else: # unsupported dimensionality
         raise NotImplementedError("the bulk operator is only implemented for "
                 "Hamiltonians up to 2d")
-    from scipy.sparse import diags
-    n = len(r) # number of sites
-    out = diags([out],offsets=[0],shape=(n,n),dtype=np.complex128) # create matrix
-    m = h.spinless2full(out) # return this matrix
-    return m@m # return the square
+    return out,dr,across[h.dimensionality]
 
 
 def get_surface(self,**kwargs):
-    m = get_bulk(self,**kwargs)
+    """The projector on the edge sites, the complement of get_bulk. With
+    no bulk sites (two layers) every site is at the edge"""
+    m = _bulk_matrix(self,_bulk_sites(self,**kwargs)[0])
     return identity(m.shape[0]) - m 
 
 
@@ -682,7 +690,11 @@ def get_matrix_operator(h,name,k=None,**kwargs):
             op = lambda m,k=None: v@m
         if name=="valley": return op
         sz = get_sz(h) # sz matrix (not an Operator wrapper)
-        return lambda m,k=None: op(m,k=k)@sz # return operator
+        f = lambda m,k=None: op(m,k=k)@sz # V m sz on a matrix m
+        # the two factors, for a route that acts on vectors and has no
+        # matrix m (the sparse Berry operator applies V B sz w as V(B(sz w)))
+        f.left,f.right = op,sz
+        return f
     else:
         op = h.get_operator(name) # assume that it is a matrix
         return lambda m,k=None: op@m
@@ -712,11 +724,10 @@ def get_valley_layer(self,n=0,**kwargs):
     return get_valley(ht,**kwargs) # return the valley operator
 
 def get_layer(self,n=0):
-   fac = bool_layer_array(self.geometry,n=n)
-   inds = range(len(fac)) # sites
-   d = len(fac)
-   m = csc_matrix((fac,(inds,inds)),shape=(d,d),dtype=np.complex128) # matrix
-   return self.spinless2full(m)
+   """Projector on the layer number n, every orbital of its sites. For a
+   Nambu Hamiltonian it is +1 on the electrons and on the holes, so that
+   the projectors on all the layers add up to the identity"""
+   return _site_diagonal(self,bool_layer_array(self.geometry,n=n))
 
 
 
@@ -734,13 +745,12 @@ def get_dn(self):
 
 
 def get_potential(self,**kwargs):
-    """Return the operator associated to a potential"""
-    h = self.copy()
-    h.clean() # clean the Hamiltonian
+    """The operator of a commensurate potential, its value at the position
+    of the site on every spin and electron-hole component, as
+    h.get_operator(V) gives for a Potential V"""
     from . import potentials
-    f = potentials.commensurate_potential(h.geometry,amplitude=1.0,**kwargs)
-    h.add_onsite(f)
-    return Operator(h.intra) # return the operator
+    return self.get_operator(potentials.commensurate_potential(self.geometry,
+            amplitude=1.0,**kwargs))
 
 
 
@@ -750,8 +760,31 @@ def get_location(self,r=[0.,0.,0.]):
     return index(self,n=[ir])
 
 
-def get_site(H,index=0):
-    """Return a projector operator in site number index"""
+_site_sectors = (None,"electron") # the sector= of get_site
+
+
+def get_site(H,index=0,sector=None):
+    """Return the projector on the site number index, every orbital of it.
+
+    For a Nambu Hamiltonian it is the projector on the whole site,
+    electrons and holes, so that summed over the sites it is the identity
+    and its DOS the quasiparticle LDOS, as ldos.dos_site_kpm gives; with
+    sector="electron" only the electron part of the site, the projector
+    that summed over the sites is get_electron. An onsite energy of 1, as
+    built before, is -1 on the holes, and its DOS the difference of the two
+    sectors, zero for a particle-hole symmetric spectrum"""
+    if sector not in _site_sectors:
+        raise ValueError("unknown sector="+repr(sector)+" of the site "
+                "operator; the accepted ones are "
+                +", ".join(repr(s) for s in _site_sectors))
+    if H.has_eh:
+        num = len(H.geometry.r)
+        m = csc(([1.],([index],[index])),shape=(num,num),dtype=np.complex128)
+        m = H.spinless2full(m) # +1 on the electrons, -1 on the holes
+        m = m@m # +1 on all four components of the site
+        if sector=="electron": m = get_electron(H)@m
+        return Operator(csc(m))
+    # a normal Hamiltonian is all electrons, so sector does not change it
     from . import potentials
     Hp = H*0. # make a dummy copy of the Hamiltonian
     f = potentials.impurity(H.geometry.r[index],v=1.0) # create a local pot

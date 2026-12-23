@@ -1167,6 +1167,81 @@ def _split_gapped_clusters(hamiltonian_k, kpt_latt, band_indices, rel_tol=0.1):
     return clusters
 
 
+def _drop_padded_self_neighbours(setup_result, num_periodic):
+    """Set to zero, in place, the weight of the b-vectors that run along
+    the padded non-periodic directions of a 1D or 2D Hamiltonian.
+
+    ``_real_lattice`` pads those directions with vectors of length 100,
+    so the shell search of ``kmesh_get`` picks their tiny reciprocal
+    vectors first, with weight 1/(2|2*pi/100|^2) ~ 127 each. With a
+    single k-point along the padding they connect every k-point to itself
+    (k+b = k+G, G along the padding), and since ``_build_overlaps`` masks
+    G to the periodic directions their M(k,b) is the identity. They add
+    nothing to Omega, to its gradient or to the centres, but they do
+    enter the Z matrix of the disentanglement as wb times the projector
+    on the current subspace, and the step of the conjugate gradient
+    through wbtot, which damped every update by wbtot/wbtot_periodic
+    (about 36 for a two-site chain at nk=12), so the disentanglement
+    needed thousands of iterations and its result depended on the
+    arbitrary padding length. A b-vector is dropped
+    only if it is a self-neighbour at every k-point, has no component of
+    G along a periodic direction (so its M is exactly the identity) and
+    has one along a padded direction, so that a genuine b-vector along a
+    periodic direction sampled by a single k-point (``nk=[12,1]``) keeps
+    its weight."""
+    if num_periodic >= 3:
+        return
+    nnlist, nncell = setup_result.nnlist, setup_result.nncell
+    num_kpts = nnlist.shape[0]
+    self_neighbour = np.all(nnlist - 1 == np.arange(num_kpts)[:, None], axis=0)
+    no_periodic_G = np.all(nncell[:num_periodic] == 0, axis=(0, 1))
+    padded_G = np.any(nncell[num_periodic:] != 0, axis=(0, 1))
+    drop = self_neighbour & no_periodic_G & padded_G
+    if not np.any(drop):
+        return
+    kmesh = setup_result._engine_state["_kmesh"]
+    wb = np.array(kmesh.wb, dtype=np.float64)
+    wb[drop] = 0.0
+    kmesh.wb = wb
+
+
+def _centres_with_padded_components(h, wann_centres, W_k_mesh, real_lattice):
+    """(num_wann,3) Cartesian Wannier centres, with the components along
+    the padded non-periodic directions of a 1D or 2D Hamiltonian taken
+    from the Wannier functions themselves.
+
+    The engine's centres come from the b-vector formula
+    r_n = -(1/N) sum_kb w_b b Im ln M_nn(k,b), and along a padded
+    direction the only b-vectors connect each k-point to itself with
+    M(k,b) the identity (see :func:`_drop_padded_self_neighbours`), so
+    that component is always zero, whatever the geometry. Along such a
+    direction the position is not periodic and the centre is just the
+    expectation value of the position, sum_R sum_o |c_R[o,n]|^2 r_o,
+    since a lattice translation R does not move it. By Parseval, with
+    the Wannier functions on the full box of cells of
+    :func:`_mesh_to_wannier_functions`, sum_R |c_R[o,n]|^2 is the mesh
+    average of |W_k_mesh[o,n,k]|^2, so no Fourier transform is needed.
+    The orbital positions are the Cartesian ``h.geometry.r``, repeated
+    per spin or Nambu row like :func:`_orbital_positions_frac`, and the
+    padded unit vectors are the rows of ``real_lattice`` beyond
+    ``h.dimensionality``, which ``_real_lattice`` makes orthogonal to the
+    periodic ones."""
+    dim = h.dimensionality
+    wann_centres = np.array(wann_centres, dtype=np.float64)
+    if dim >= 3:
+        return wann_centres
+    padded = np.array(real_lattice[dim:], dtype=np.float64)
+    padded /= np.linalg.norm(padded, axis=1)[:, None]
+    num_orbitals = W_k_mesh.shape[0]
+    r_sites = np.array(h.geometry.r, dtype=np.float64)
+    r_orbitals = np.repeat(r_sites, num_orbitals // r_sites.shape[0], axis=0)
+    weight = np.mean(np.abs(W_k_mesh) ** 2, axis=2) # (num_orbitals,num_wann)
+    weight /= np.sum(weight, axis=0)[None, :]
+    centroid = weight.T @ r_orbitals # (num_wann,3)
+    in_plane = wann_centres - (wann_centres @ padded.T) @ padded
+    return in_plane + (centroid @ padded.T) @ padded
+
+
 def _wannierize_one_group(seedname, mp_grid, kpt_latt, real_lattice,
         atom_symbols, atoms_cart, num_orbitals, num_periodic, hamiltonian_k,
         orbital_positions_frac, band_indices, trial_vectors, keywords):
@@ -1177,6 +1252,7 @@ def _wannierize_one_group(seedname, mp_grid, kpt_latt, real_lattice,
         seedname, mp_grid, kpt_latt, real_lattice, num_orbitals,
         atom_symbols, atoms_cart, win_keywords=keywords, backend="python",
     )
+    _drop_padded_self_neighbours(setup_result, num_periodic)
     M_matrix, A_matrix, eigenvalues, C_bare = _build_overlaps(
         hamiltonian_k, num_orbitals, kpt_latt, setup_result.nnlist,
         setup_result.nncell, num_periodic,
@@ -1387,16 +1463,17 @@ def get_wannier_hamiltonian(h, bands=None, nk=12,
         way, it is the smoothness of the rest of the subspace that
         suffers, and the warning gives the relative change of Omega_I
         reached. A larger cap costs nothing where the minimization
-        converges early, but the hard cases really use the iterations:
-        one Wannier function out of graphene's two pz bands with
-        ``dis_froz_max=-1`` (nk from 8 to 12) needs 2000 to 4800 of them
-        at Wannier90's default mixing, ``dis_mix_ratio=0.5``, seven times
-        the time of the default at nk=12 and sixteen at nk=8, for an
-        Omega_I 2 to 6 percent lower, so the default stays at 200.
-        Passing ``win_keywords={"dis_mix_ratio":1.0}`` (no mixing)
-        brought the same cases to convergence in 650 to 1500 iterations;
-        Wannier90 notes that it often converges faster but can make the
-        minimization unstable, which is why 0.5 stays the default.
+        converges early. One Wannier function out of graphene's two pz
+        bands with ``dis_froz_max=-1`` converges in 90 to 170 iterations
+        for nk from 6 to 12 at Wannier90's default mixing,
+        ``dis_mix_ratio=0.5``, and the two-site chain of the tests in
+        about 80. In 1D and 2D this needs the b-vectors along the padded
+        non-periodic directions to carry no weight (see
+        :func:`_drop_padded_self_neighbours`); with their weight the same
+        cases needed 2000 to 4800 iterations. Wannier90 notes that
+        ``win_keywords={"dis_mix_ratio":1.0}`` (no mixing) often
+        converges faster but can make the minimization unstable, which
+        is why 0.5 stays the default.
 
     Returns
     -------
@@ -1404,8 +1481,12 @@ def get_wannier_hamiltonian(h, bands=None, nk=12,
         A new, multicell ``Hamiltonian`` subclass (see
         ``wanniertk.wannierhamiltonian.WannierHamiltonian`` -- every
         ordinary Hamiltonian method works unchanged) with ``num_wann``
-        orbitals per cell, positioned at the computed Wannier centres.
-        Its hoppings sit on the cells of the Wigner-Seitz cell of the
+        orbitals per cell, positioned at the computed Wannier centres
+        (Cartesian; along the non-periodic directions of a 1D or 2D
+        ``h`` they are the expectation value of the position in the
+        Wannier function, see :func:`_centres_with_padded_components`,
+        while ``wannier_spreads`` only hold the spread along the periodic
+        directions). Its hoppings sit on the cells of the Wigner-Seitz cell of the
         ``nk`` supercell, each divided by its degeneracy (Wannier90's
         construction, see ``_mesh_to_real_space``), so that its Bloch
         Hamiltonian is Hermitian at every k, not only on the mesh.
@@ -1575,7 +1656,8 @@ def get_wannier_hamiltonian(h, bands=None, nk=12,
     def hamiltonian_k(k_frac):
         k = np.zeros(3)
         k[:dim] = k_frac[:dim]
-        return hk_gen(k)
+        m = hk_gen(k) # sparse for an is_sparse h, such as a supercell
+        return m.toarray() if hasattr(m,"toarray") else np.asarray(m)
 
     keywords = {"num_wann": num_wann, "num_iter": num_iter,
                 "conv_tol": conv_tol, "conv_window": conv_window}
@@ -1657,6 +1739,10 @@ def get_wannier_hamiltonian(h, bands=None, nk=12,
                 H_k_mesh = H_k_mesh_split
                 W_k_mesh = W_k_mesh_split
                 setup_results, run_results = setup_results_split, run_results_split
+
+    # along the padded directions of a 1D or 2D Hamiltonian the engine's
+    # centres are always zero, take them from the Wannier functions
+    wann_centres = _centres_with_padded_components(h, wann_centres, W_k_mesh, real_lattice)
 
     particle_hole_perm = None
     if h.has_eh:

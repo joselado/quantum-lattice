@@ -25,13 +25,27 @@ blas_cores = None  # BLAS/LAPACK threads in the *main* process ("None" = leave
                     # when cores==1 (no worker pool competing for the same
                     # physical cores)
 
+_blas_limiter = None # the threadpoolctl limit in force, restored on enable
+
 def _clamp_blas_threads(n):
     """Best-effort: cap the BLAS/LAPACK thread count via threadpoolctl."""
+    global _blas_limiter
     try:
         import threadpoolctl
-        threadpoolctl.threadpool_limits(n)
     except ImportError:
-        pass
+        return
+    if _blas_limiter is not None: # one limit at a time, back to the original
+        _blas_limiter.restore_original_limits()
+    _blas_limiter = threadpoolctl.threadpool_limits(n)
+
+def _release_blas_threads():
+    """Undo the BLAS cap of _clamp_blas_threads."""
+    global _blas_limiter
+    if _blas_limiter is not None:
+        _blas_limiter.restore_original_limits()
+        _blas_limiter = None
+
+_numba_threads_before = None # numba threads when parallelism was disabled
 
 def set_num_threads():
     """Set the number of numba/BLAS threads for the current process."""
@@ -41,6 +55,16 @@ def set_num_threads():
     else: # main process
         if numba_cores is not None: numba.set_num_threads(numba_cores)
         if blas_cores is not None: _clamp_blas_threads(blas_cores)
+
+def set_numba_threads():
+    """Set the numba thread count of the calling thread to the package
+    setting. numba.set_num_threads is local to the thread that calls it,
+    so a thread started by the package (a ThreadPoolExecutor) begins at
+    the launch default and has to call this before a parallel kernel.
+    Only numba is touched: the BLAS limit of threadpoolctl is process-wide
+    and stays with set_num_threads."""
+    if _backend._is_worker or not enabled: numba.set_num_threads(1)
+    elif numba_cores is not None: numba.set_num_threads(numba_cores)
 
 cores = 1 # number of processes currently in use
 
@@ -54,11 +78,22 @@ def set_cores(n):
 def set_enabled(flag):
     """Globally enable/disable all parallelism (process pool + numba/BLAS
     threads). Disabling tears down any live process pool and clamps thread
-    counts to 1 immediately; re-enabling only lifts the restriction -- call
-    set_cores() again to actually spin up a pool."""
-    global enabled
-    enabled = bool(flag)
+    counts to 1 immediately; re-enabling restores the numba and BLAS thread
+    counts of before the switch (numba_cores and blas_cores when set), but
+    not a process pool -- call set_cores() again to actually spin one up."""
+    global enabled,_numba_threads_before
+    flag = bool(flag)
+    if not flag and enabled and not _backend._is_worker: # keep what to restore
+        _numba_threads_before = numba.get_num_threads()
+    was_enabled = enabled
+    enabled = flag
     set_cores(cores) # re-applies the n=1 clamp above if just disabled
+    if flag and not was_enabled and not _backend._is_worker: # lift the clamp
+        if numba_cores is not None: n = numba_cores
+        elif _numba_threads_before is not None: n = _numba_threads_before
+        else: n = numba.config.NUMBA_NUM_THREADS
+        numba.set_num_threads(n)
+        if blas_cores is None: _release_blas_threads()
     set_num_threads()
 
 def pcall(f,xs,**kwargs):

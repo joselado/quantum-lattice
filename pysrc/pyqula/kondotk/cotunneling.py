@@ -61,13 +61,20 @@ def _tf_per_site(tf, J, h, sites):
     coupling J' of the paper, and [c, H_I] = (J/2) (sigma.S)c. In the mean
     field [c, H_I] is conj(V) f (V_j enters the Hamiltonian as
     V_j f^dag c + h.c.), so (sigma.S)c is 2 conj(V)/J f and the amplitude
-    into the f fermion is 2 tf conj(V_j)/J, the one that
-    compositespectrum.composite_amplitude uses for the same operator.
+    into the f fermion is 2 tf conj(V_j)/J. For the onsite model
+    (sigma.S)c is (3/2) F, with F the composite fermion of
+    compositespectrum.composite_amplitude, so this amplitude is 3/2 tf
+    times its one. With bonds to other sites the two differ: the composite
+    fermion there belongs to the conduction site and holds every moment
+    coupled to it, while the tip here is above one moment.
 
     The tip is above one site, so V_j and J are those of the onsite bond of
     the moment, read from the Hamiltonian (pairs.pair_hybridization) and
     from J (a number, or the function J(rc, rm) of the loop at rc = rm),
-    also when the moment is coupled to other sites."""
+    also when the moment is coupled to other sites. For a mean field with
+    a form factor they are the field and the coupling of the channel of
+    the moment (pairs.pair_hybridization), and the spin-flip operator is
+    (sigma.S) psi with psi the conduction orbital of the channel."""
     tfs = np.full(len(sites), tf, dtype=np.complex128)
     if J is None: return tfs
     if not callable(J) and J == 0.0:
@@ -90,8 +97,8 @@ def _thermal_kernel(T, de):
     return k/np.sum(k)
 
 
-def cotunneling_didv(h, energies=None, tc=1.0, tf=1.0, J=None, nk=20,
-        delta=1e-2, T=0.0, site=None, ne=400, emax=None, return_parts=False):
+def cotunneling_didv(h, energies=None, tc=1.0, tf=1.0, J=None, nk=None,
+        delta=1e-2, T=None, site=None, ne=400, emax=None, return_parts=False):
     """Cotunneling differential conductance dI/dV of a Kondo lattice mean
     field, resolved by Kondo pair.
 
@@ -120,9 +127,16 @@ def cotunneling_didv(h, energies=None, tc=1.0, tf=1.0, J=None, nk=20,
         With a coupling to other sites, pass the same function J(rc, rm) as
         to the loop: V_j and J are then those of the onsite bond.
     nk: k-mesh for each periodic direction (ignored for a finite system).
+        Default: the mesh the self-consistent loop of h was converged on
+        (h.nk), and 20 for a Hamiltonian that does not come from a loop.
+        Another nk is read as given, a finer mesh for a smoother spectrum,
+        since dI/dV is a density of states of the converged H(k).
     delta: Lorentzian broadening of the levels, in the units of h.
     T: temperature of the thermal broadening, with kB=1 (a convolution with
         -df/dw; it is resolved only if T is larger than the energy spacing).
+        Default: the temperature of the self-consistent loop of h
+        (h.temperature, temperaturetk.defaults.mean_field_temperature), and
+        0 for a Hamiltonian that does not come from a loop.
     site: Kondo pair index, or list of them. Default: every pair.
     return_parts: if True, also return a dictionary with the conduction part
         "cc", the f part "ff" and the interference part "cf", each already
@@ -133,8 +147,13 @@ def cotunneling_didv(h, energies=None, tc=1.0, tf=1.0, J=None, nk=20,
     dictionary of parts (same shape) when return_parts=True. One
     diagonalization per k-point is done, of the block of one spin when the
     Hamiltonian is the same for the two spins and does not mix them."""
+    from ..temperaturetk.defaults import mean_field_temperature
     pairs = _get_pairs_and_check(h)
     sites = _select_sites(site, len(pairs))
+    T = mean_field_temperature(h, T, 0.0) # the temperature of the loop
+    if nk is None: # the mesh of the loop, a finer one only if asked for
+        nk = getattr(h, "nk", None)
+        if nk is None: nk = 20
     if delta <= 0.0:
         raise ValueError("delta must be positive, the broadening of the "
                 "levels; got "+str(delta))

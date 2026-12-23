@@ -2,11 +2,23 @@ import numpy as np
 from scipy.sparse import csc_matrix,coo_matrix
 from . import parallel
 from .algebra import dagger
+from .multihopping import _max_abs
 from numba import jit
 
 
+def _above_roundoff(h,hopping):
+    """The elements of a list of hoppings of h whose matrix is not zero up
+    to rounding, relative to the largest entry of the Hamiltonian, so that
+    a weak coupling is kept in any unit of energy"""
+    ms = [_max_abs(t.m) for t in hopping]
+    cut = 1e-13*max([_max_abs(h.intra)]+ms)
+    # not m<=cut, so that a NaN is kept and a check downstream sees it
+    return [t for (t,m) in zip(hopping,ms) if not m<=cut]
+
+
 def collect_hopping(h):
-    """Collect the hoppings in a new list"""
+    """Collect the hoppings in a new list, one per direction, without those
+    that cancel"""
     td = dict() # dictionary
     zero = h.intra*0.0 # initialize
     # zero + m starts each direction, as zero.copy() += m did, but without
@@ -16,12 +28,8 @@ def collect_hopping(h):
         key = tuple(t.dir)
         if key in td: td[key] += t.m # add
         else: td[key] = zero + t.m # first one
-    ts = [] # empty list
-    for key in td:
-        if np.max(np.abs(td[key]))>1e-6:
-          ts.append(Hopping(d=np.array(key),m=td[key]))
-
-    return ts
+    ts = [Hopping(d=np.array(key),m=td[key]) for key in td]
+    return _above_roundoff(h,ts)
 
 
 
@@ -97,7 +105,9 @@ def set_multihopping(ho,dd):
 
 def set_dictionary(ho,dd):
     """Set a dictionary as the Hamiltonian"""
-    ho.intra = dd[(0,0,0)].copy() # intracell
+    if (0,0,0) in dd: ho.intra = dd[(0,0,0)].copy() # intracell
+    elif len(dd)>0: ho.intra = 0*next(iter(dd.values())) # no block on cell 0
+    else: ho.intra = 0*ho.intra # no block at all, a zero Hamiltonian
     hoppings = [] # list of hoppings
     for d in dd: # loop over hoppings
         t = dd[d] # matrix
@@ -117,54 +127,30 @@ def hk_gen(h,**kwargs):
     """Generate a k dependent hamiltonian"""
     if not h.is_multicell:
         h = h.get_multicell()
-    # get the non zero hoppings
-    hopping = [] # empty list
-    for t in h.hopping: # loop
-      if h.is_sparse:
-        if np.sum(np.abs(coo_matrix(t.m).data))>1e-7: hopping.append(t) # store this hopping
-      else:
-        if np.sum(np.abs(t.m))>1e-7: hopping.append(t) # store this hopping
+    hopping = _above_roundoff(h,h.hopping) # the nonzero hoppings
     ## dense Hamiltonians, accelerated function ##
     if not h.is_sparse: # for dense Hamiltonians
         from .htk.bloch import bloch_hamiltonian_generator_dense
         return bloch_hamiltonian_generator_dense(h,hopping,**kwargs)
     ## sparse Hamiltonians, explicit function ##
-    else: # sparse Hamiltonians
-        if h.dimensionality == 0: 
-            return lambda k: h.intra
-        elif h.dimensionality == 1: # one dimensional
-          def hk(k):
-            """k dependent hamiltonian, k goes from 0 to 1"""
-            mout = h.intra.copy() # intracell term
-            for t in hopping: # loop over matrices
-              tk = t.m * h.geometry.bloch_phase(t.dir,k) # k hopping
-              mout = mout + tk 
-            return mout
-          return hk  # return the function
-        elif h.dimensionality == 2: # two dimensional
-          def hk(k):
-            """k dependent hamiltonian, k goes from 0 to 1"""
-            mout = h.intra.copy() # intracell term
-            for t in hopping: # loop over matrices
-              tk = t.m * h.geometry.bloch_phase(t.dir,k) # k hopping
-              mout = mout + tk 
-            return mout
-          return hk  # return the function
-        elif h.dimensionality == 3: # three dimensional
-          def hk(k):
-            """k dependent hamiltonian, k goes from 0 to 1"""
-            mout = h.intra.copy() # intracell term
-            for t in h.hopping: # loop over matrices
-              tk = t.m * h.geometry.bloch_phase(t.dir,k) # k hopping
-              mout = mout + tk 
-            return mout
-          return hk  # return the function
-        else:
-          raise ValueError("the Hamiltonian has an unsupported dimensionality "
-                  "for generating h(k)")
-
-
-
+    if h.dimensionality == 0: return lambda k: h.intra
+    if h.dimensionality not in (1,2,3):
+        raise ValueError("the Hamiltonian has an unsupported dimensionality "
+                "for generating h(k)")
+    intra = h.intra
+    def hk(k):
+        """k dependent hamiltonian, k goes from 0 to 1"""
+        mout = intra.copy() # intracell term
+        for t in hopping: # loop over matrices
+            mout = mout + t.m * h.geometry.bloch_phase(t.dir,k) # k hopping
+        return mout
+    # the matrices and their lattice vectors, for the H(k) of a whole
+    # k-mesh in one go (htk.eigenvectors.bloch_sum_batch). Not bloch_data,
+    # which is one dense array
+    ds = np.array([[0.,0.,0.]]+[t.dir for t in hopping],dtype=np.float64)
+    hk.sparse_bloch_data = ([intra]+[t.m for t in hopping],
+                            ds[:,0:h.dimensionality])
+    return hk
 
 
 
@@ -216,19 +202,6 @@ def rotate(h,m):
   return ho
 
 
-def basis_change(h,R):
-  """Perform a change of basis in the Hamiltonian"""
-  ho = h.copy() # duplicate Hamiltonian
-  R = np.array(R) # convert to array
-  for i in range(len(h.hopping)):
-    m = h.hopping[i].m # rotation of the direction
-    ho.hopping[i].m = dagger(R)@m@R # Hamiltonian in new basis
-  return ho
-
-
-
-
-
 def clean(h,cutoff=1e-4):
   """Remove hoppings smaller than a certain quantity"""
   ho = h.copy() # copy hamiltonian
@@ -237,9 +210,13 @@ def clean(h,cutoff=1e-4):
 
 
 
-def supercell_hamiltonian(hin,nsuper=[1,1,1],sparse=True,ncut=3,
+def supercell_hamiltonian(hin,nsuper=[1,1,1],sparse=True,ncut=None,
                              **kwargs):
-  """ Create a ribbon hamiltonian object"""
+  """The supercell Hamiltonian of nsuper=(n1,n2,n3) repetitions of the
+  unit cell. Every hopping of the unit cell is kept, however many
+  supercells away it lands; ncut, if given, drops the hoppings that land
+  more than ncut supercells away along any direction, which changes the
+  crystal"""
   if not hin.is_multicell: h = turn_multicell(hin)
   else: h = hin # nothing otherwise
   hr = h.copy() # copy hamiltonian
@@ -255,59 +232,74 @@ def supercell_hamiltonian(hin,nsuper=[1,1,1],sparse=True,ncut=3,
       for k in range(n3):
         pos.append((i,j,k)) # store position inside the supercell
   pos_index = {p:ii for ii,p in enumerate(pos)} # position -> index in the supercell
-  hdict = h.get_multihopping().get_dict() # hoppings of the primitive cell
-  d = h.intra.shape[0] # dimension of a single cell block
-  # Cache each distinct primitive hopping's direction (as an array) and COO
-  # form once: the same handful of hopping matrices get reused for every one
-  # of the n cells in the supercell below, so converting/allocating per cell
-  # instead of per hopping would multiply that cost by n for no reason.
-  hopping_entries = [(np.array(key),coo_matrix(m)) for key,m in hdict.items()]
-  # Scatter every primitive-cell hopping directly onto the supercell block it
-  # belongs to, instead of scanning all n*n cell pairs for every candidate
-  # supercell direction (which is what this function used to do, and which
-  # scales as n^2 times the number of candidate directions).
-  contributions = dict() # supercell lattice vector -> list of (ii,jj,coo matrix)
-  for ii,p in enumerate(pos):
-    p = np.array(p)
-    for key_arr,mc in hopping_entries:
-      target = np.array([int(round(x)) for x in p+key_arr]) # neighboring cell
-      dr_cell_arr = target//nsuper_arr # supercell lattice vector (floor div)
-      if np.max(np.abs(dr_cell_arr))>ncut: continue # outside the requested range
-      pos_jj = tuple(target-dr_cell_arr*nsuper_arr) # position inside the supercell
-      jj = pos_index[pos_jj]
-      dr_cell = tuple(dr_cell_arr)
-      contributions.setdefault(dr_cell,[]).append((ii,jj,mc))
-  def build_matrix(dr_cell):
-    """Assemble the supercell block matrix for one supercell lattice vector"""
-    rows,cols,data = [],[],[]
-    for (ii,jj,mc) in contributions.get(dr_cell,[]):
-      rows.append(mc.row+ii*d)
-      cols.append(mc.col+jj*d)
-      data.append(mc.data)
-    if rows:
-      rows = np.concatenate(rows)
-      cols = np.concatenate(cols)
-      data = np.concatenate(data)
-    else:
-      rows = np.array([],dtype=int)
-      cols = np.array([],dtype=int)
-      data = np.array([],dtype=np.complex128)
-    mat = csc_matrix(coo_matrix((data,(rows,cols)),shape=(n*d,n*d)))
-    if not sparse: mat = mat.todense() # dense matrix
-    return mat
-  # get the intra matrix
-  hr.intra = build_matrix((0,0,0))
-  # now do the same for the interterms
+  def scatter(mdict,sparse):
+    """The supercell of a {cell: matrix} dictionary of the unit cell, as a
+    {supercell vector: matrix} dictionary that always holds (0,0,0). The
+    block of one cell is the size of the matrices of mdict, so the same
+    scatter serves the hoppings and an interaction in a smaller basis (the
+    electron part of a Nambu Hamiltonian)"""
+    # Cache each distinct primitive matrix's direction (as an array) and COO
+    # form once: the same handful of matrices get reused for every one of
+    # the n cells in the supercell below, so converting/allocating per cell
+    # instead of per matrix would multiply that cost by n for no reason.
+    entries = [(np.array(key),coo_matrix(m)) for key,m in mdict.items()]
+    d = entries[0][1].shape[0] # dimension of a single cell block
+    # Scatter every primitive-cell matrix directly onto the supercell block
+    # it belongs to, instead of scanning all n*n cell pairs for every
+    # candidate supercell direction (which is what this function used to
+    # do, and which scales as n^2 times the number of candidate directions)
+    contributions = {(0,0,0):[]} # supercell vector -> list of (ii,jj,coo)
+    for ii,p in enumerate(pos):
+      p = np.array(p)
+      for key_arr,mc in entries:
+        target = np.array([int(round(x)) for x in p+key_arr]) # neighboring cell
+        dr_cell_arr = target//nsuper_arr # supercell lattice vector (floor div)
+        if ncut is not None and np.max(np.abs(dr_cell_arr))>ncut:
+            continue # outside the range the caller asked for
+        pos_jj = tuple(target-dr_cell_arr*nsuper_arr) # position inside the supercell
+        jj = pos_index[pos_jj]
+        dr_cell = tuple(int(x) for x in dr_cell_arr)
+        contributions.setdefault(dr_cell,[]).append((ii,jj,mc))
+    def build_matrix(dr_cell):
+      """Assemble the supercell block matrix for one supercell vector"""
+      rows,cols,data = [],[],[]
+      for (ii,jj,mc) in contributions[dr_cell]:
+        rows.append(mc.row+ii*d)
+        cols.append(mc.col+jj*d)
+        data.append(mc.data)
+      if rows:
+        rows = np.concatenate(rows)
+        cols = np.concatenate(cols)
+        data = np.concatenate(data)
+      else:
+        rows = np.array([],dtype=int)
+        cols = np.array([],dtype=int)
+        data = np.array([],dtype=np.complex128)
+      mat = csc_matrix(coo_matrix((data,(rows,cols)),shape=(n*d,n*d)))
+      if not sparse: mat = mat.todense() # dense matrix
+      return mat
+    return {dr_cell:build_matrix(dr_cell) for dr_cell in contributions}
+  blocks = scatter(h.get_multihopping().get_dict(),sparse) # the hoppings
+  hr.intra = blocks[(0,0,0)]
   hoppings = [] # list of hoppings
-  for dr_cell in contributions:
+  for dr_cell,mat in blocks.items():
     if dr_cell==(0,0,0): continue # already stored as the intraterm
-    mat = build_matrix(dr_cell)
-    if np.sum(np.abs(mat))>1e-6: # skip this matrix if zero
+    # an absolute threshold would drop a weak long-range tail, so only a
+    # block with no entry at all is skipped (see _has_entries)
+    if _has_entries(mat):
       hopp = Hopping() # create object
       hopp.m = mat
       hopp.dir = np.array(dr_cell)
       hoppings.append(hopp)
   hr.hopping = hoppings # store the list
+  # the interaction a mean field converged with is a cell-keyed dictionary
+  # in the same orbital basis, so it goes through the same scatter, and it
+  # stays dense if it was dense, as its consumers read it
+  from .htk.supercell import map_interaction, keep_format
+  map_interaction(hr,lambda v: keep_format(v,scatter))
+  # the mesh a mean-field loop recorded, divided by the repetitions
+  from .htk.supercell import set_supercell_nk
+  set_supercell_nk(hr,h,[n1,n2,n3])
   return hr
 
 
@@ -656,9 +648,8 @@ def get_hopping_dict(h):
     h = turn_multicell(h) # read only, the matrices are copied below
     out = dict()
     out[(0,0,0)] = h.intra.copy()
-    for t in h.hopping: 
-        if np.max(np.abs(t.m))>1e-7:
-          out[tuple(t.dir)] = t.m.copy() # store
+    for t in _above_roundoff(h,h.hopping):
+        out[tuple(t.dir)] = t.m.copy() # store
     return out # return
 
 

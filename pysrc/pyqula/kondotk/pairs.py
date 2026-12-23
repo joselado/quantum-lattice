@@ -11,15 +11,26 @@ the moment, the tip of a cotunneling spectrum and the composite fermion
 are all at one site. What depends on the bonds is read from the
 Hamiltonian: the hybridization of the onsite bond is the element
 [f_j, c_j] of the intracell matrix, and every other bond is an element
-between a c and an f orbital of some direction.
+between a c and an f orbital of some direction. site_bonds lists the
+bonds that touch the conduction site of a pair, which the composite
+fermion of that site is made of.
 
 The hybridization is read from the matrix elements of the Hamiltonian, not
 from the `hybridization` attribute of a converged loop, so a Hamiltonian
 whose V_j was set by hand works too. The mean-field term is
 V_j f^dag_j c_j + h.c., so V_j is the element [f_j, c_j] of the intracell
-matrix."""
+matrix.
+
+A loop with a form factor (form_factor= of scftk.kondolattice) couples the
+moment to one combination of conduction orbitals, psi_j = sum_b phi_b c_b,
+with one field, V_j f^dag_j psi_j + h.c. The Hamiltonian then carries its
+bonds and their amplitudes (kondo_bonds, kondo_form_factor), the element
+of the bond b is V_j phi_b, and V_j is read as the projection of those
+elements on phi. It is the field of the channel of the moment, the one
+that takes the place of the onsite V_j in every amplitude."""
 import numpy as np
 from scipy import linalg
+from ..algebratk.lapackeigh import lapack_eigh
 
 from .. import algebra
 from .. import check
@@ -62,10 +73,24 @@ def _intra(h):
 def pair_hybridization(h, pairs):
     """Hybridization V_j of the onsite bond of every Kondo pair, read from
     the Hamiltonian: the average over the two spins of the element
-    [f_j, c_j] of the intracell matrix."""
-    m = _intra(h)
-    return np.array([(m[2*fi, 2*ci] + m[2*fi+1, 2*ci+1])/2.
-            for (ci, fi) in pairs])
+    [f_j, c_j] of the intracell matrix. For a Hamiltonian with a form
+    factor it is the field of the channel of the moment, the projection
+    sum_b conj(phi_b) m_b / sum_b |phi_b|^2 of the elements m_b = V_j phi_b
+    of its bonds."""
+    phi = getattr(h, "kondo_form_factor", None)
+    if phi is None:
+        m = _intra(h)
+        return np.array([(m[2*fi, 2*ci] + m[2*fi+1, 2*ci+1])/2.
+                for (ci, fi) in pairs])
+    hop = h.get_multihopping().get_dict()
+    num = np.zeros(len(pairs), dtype=np.complex128)
+    den = np.zeros(len(pairs))
+    for (c, j, R, Jb), a in zip(h.kondo_bonds, phi):
+        m, fi = hop[tuple(int(x) for x in R)], pairs[j][1]
+        num[j] += np.conjugate(a)*(m[2*fi, 2*c] + m[2*fi+1, 2*c+1])/2.
+        den[j] += abs(a)**2
+    # a moment whose form factor has no bond has no field
+    return np.divide(num, den, out=np.zeros_like(num), where=den > 0.)
 
 
 def onsite_coupling(J, h, pairs, sites=None):
@@ -88,6 +113,106 @@ def onsite_coupling(J, h, pairs, sites=None):
     return np.array(out)
 
 
+def site_bonds(J, h, pairs, sites=None):
+    """The Kondo bonds that touch the conduction site c_j of each pair j in
+    `sites` (indices into pairs, every pair by default), with their
+    coupling from the J= of a routine.
+
+    A bond couples a moment m of the cell d to c_j of the cell 0, the
+    element [c_j, f_m] of the hopping of direction d. It is the bond
+    (c_j, m, R=-d) of the self-consistent loop, so a function J(rc, rm) is
+    evaluated as the loop does, at the conduction site in the cell R and at
+    the site of the moment in the cell 0. The bonds are those of the model,
+    not of the fields, since a field can be zero (the trivial solution, or
+    a bond that vanishes by symmetry) and its coupling still counts:
+
+    - A Hamiltonian of the loop carries its bonds, h.kondo_bonds, and the
+      bonds of c_j are exactly those with c = c_j. A number J is the onsite
+      model, so it raises if one of them is not onsite. A function J is
+      evaluated at each of them, and raises if it is zero there, since
+      then it is not the J of the loop.
+    - A Hamiltonian built by hand, without kondo_bonds, has the bonds of
+      its nonzero elements [c_j, f_m], and a number J adds the onsite one.
+      A nonzero element whose coupling is zero raises, since it means that
+      J is not the one of the model.
+
+    Returns one list per site of (m, d, J_b), with J_b nonzero."""
+    sites = list(range(len(pairs))) if sites is None else list(sites)
+    g = h.geometry
+    r = np.array(g.r)
+    cells = np.array([g.a1, g.a2, g.a3][:g.dimensionality], dtype=float)
+    loop = getattr(h, "kondo_bonds", None)
+    if loop is None: # built by hand: the nonzero elements
+        hop = {tuple(int(x) for x in d): algebra.todense(m)
+                for d, m in h.get_multihopping().get_dict().items()}
+    onsite = (0, 0, 0)
+    out = []
+    for j in sites:
+        cj = pairs[j][0]
+        if loop is not None:
+            candidates = {(int(m), tuple(-int(x) for x in R))
+                    for (c, m, R, Jb) in loop if c == cj}
+        else:
+            candidates = set()
+            for d, m in hop.items():
+                for im, (cm, fm) in enumerate(pairs):
+                    if np.any(np.array(m[2*cj:2*cj+2, 2*fm:2*fm+2]) != 0.0):
+                        candidates.add((im, d))
+            if not callable(J): candidates.add((j, onsite))
+        bonds = []
+        for (im, d) in sorted(candidates):
+            cm = pairs[im][0]
+            if not callable(J):
+                if not (cm == cj and d == onsite):
+                    raise ValueError("a number J is the onsite Kondo "
+                            "coupling, and the conduction site of the pair "
+                            "%d is coupled to the moment %d of the cell %s; "
+                            "pass the function J(rc, rm) of the "
+                            "self-consistent loop" % (j, im, d))
+                Jb = float(J)
+            else:
+                shift = -np.array(d[:len(cells)], dtype=float)@cells \
+                        if len(cells) > 0 else np.zeros(3)
+                Jb = J(r[cj] + shift, r[cm])
+                if not np.isfinite(Jb) or np.imag(Jb) != 0.0:
+                    raise ValueError("the Kondo coupling J(rc, rm) must "
+                            "be a real and finite number; got %s for "
+                            "the conduction site of the pair %d and "
+                            "the moment %d of the cell %s"
+                            % (Jb, j, im, d))
+                Jb = float(np.real(Jb))
+            if Jb == 0.0:
+                raise ValueError("the conduction site of the pair %d is "
+                        "coupled to the moment %d of the cell %s, and J= "
+                        "is zero for that bond; pass the J of the "
+                        "self-consistent loop (a function J(rc, rm) when "
+                        "the coupling is not onsite)" % (j, im, d))
+            bonds.append((im, d, Jb))
+        out.append(bonds)
+    return out
+
+
+def site_coupling(J, h, pairs, sites=None):
+    """The coupling J_j that normalizes the composite fermion of the
+    conduction site of each pair in `sites`, the root of the sum of the
+    squares of the couplings of the bonds that touch it (site_bonds),
+    J_j = sqrt(sum_b J_b^2). The equation of motion fixes only the product
+    v F_j with v = 3J_j/4, so the norm is a convention, and this one is
+    |J_b| for one bond, is zero only for a site without bonds, does not
+    depend on the signs of the couplings, and keeps the weight of F_j of
+    order one when the moments are independent. Raises for a site without
+    bonds, which has no composite fermion."""
+    sites = list(range(len(pairs))) if sites is None else list(sites)
+    bonds = site_bonds(J, h, pairs, sites)
+    for j, b in zip(sites, bonds):
+        if len(b) == 0:
+            raise ValueError("the conduction site of the pair %d has no "
+                    "Kondo bond, so it has no composite fermion with J=; "
+                    "pass J=None for F=f" % j)
+    return np.array([np.sqrt(sum(Jb**2 for (m, d, Jb) in b))
+            for b in bonds], dtype=float)
+
+
 def require_onsite_coupling(Jm, what, sites=None):
     """Raise if a moment has no onsite coupling, for an amplitude that is
     divided by it. Jm is the coupling of the pairs `sites`, as given to
@@ -97,9 +222,11 @@ def require_onsite_coupling(Jm, what, sites=None):
         m = int(bad[0]) if sites is None else int(list(sites)[bad[0]])
         raise ValueError(what+" with J= needs the onsite Kondo coupling of "
                 "the moment, J(rm, rm), and it is J=0 at the moment %d; the "
-                "amplitude 4V/(3J) of the composite fermion of a site is "
-                "fixed by its onsite bond, so with a coupling to other "
-                "sites only pass J=None for an amplitude of 1" % m)
+                "amplitude of the f fermion in the spin-flip operator of "
+                "the moment, (sigma.S)c of its own site or (sigma.S)psi of "
+                "its channel with a form factor, is divided by it, so with "
+                "a coupling to other sites only pass J=None for an "
+                "amplitude of 1" % m)
 
 
 def scale_hybridization(h, scale, pairs):
@@ -147,9 +274,9 @@ def spin_components(m, degenerate):
     so the block of one spin is diagonalized, a matrix of half the size,
     and each of its states comes twice, once per spin."""
     if degenerate:
-        es, vs = linalg.eigh(m[0::2, 0::2])
+        es, vs = lapack_eigh(m[0::2, 0::2])
         return es, [vs], 2.
-    es, vs = linalg.eigh(m)
+    es, vs = lapack_eigh(m)
     return es, [vs[0::2, :], vs[1::2, :]], 1.
 
 
@@ -168,3 +295,38 @@ def pair_weights(m, ci, fi, degenerate):
     wff = mult*sum(np.abs(u[fi, :])**2 for u in comps)
     wcf = mult*sum(u[ci, :]*np.conjugate(u[fi, :]) for u in comps)
     return es, wcc, wff, wcf
+
+
+def orbital_widths(h, pairs, gamma_c, gamma_f):
+    """The width of every spin orbital of the cell, from the width gamma_c
+    of the conduction orbitals and gamma_f of the f orbitals of the Kondo
+    pairs, each a number or one number per pair. None when both vanish."""
+    width = np.zeros(h.intra.shape[0])
+    for name, gamma, col in (("gamma_c", gamma_c, 0), ("gamma_f", gamma_f, 1)):
+        g = np.asarray(gamma, dtype=np.float64)
+        if g.ndim == 0: g = np.full(len(pairs), float(g))
+        if g.shape != (len(pairs),) or not np.all(np.isfinite(g)) \
+                or np.any(g < 0.0):
+            raise ValueError(name+", the width of an orbital, must be a "
+                    "number that is not negative, or one per Kondo pair (%d "
+                    "here); got %s" % (len(pairs), gamma))
+        for j, pair in enumerate(pairs):
+            width[[2*pair[col], 2*pair[col]+1]] = g[j]
+    return width if np.any(width > 0.0) else None
+
+
+def open_components(m, width, degenerate):
+    """Eigenmodes of the spinful matrix m with a width on its orbitals,
+    m - i diag(width), which is not Hermitian: (energies, right, left,
+    multiplicity), with complex energies, right[s][site, mode] the
+    amplitude of the mode on the spin component s and left[s][mode, site]
+    the one of its left vector, so that the Green function is
+    sum_n right_n left_n/(z - e_n). The spin components kept and the
+    multiplicity are those of spin_components."""
+    eff = np.array(m, dtype=np.complex128) - 1j*np.diag(width)
+    if degenerate:
+        es, R = linalg.eig(eff[0::2, 0::2])
+        return es, [R], [linalg.inv(R)], 2.
+    es, R = linalg.eig(eff)
+    L = linalg.inv(R)
+    return es, [R[0::2, :], R[1::2, :]], [L[:, 0::2], L[:, 1::2]], 1.

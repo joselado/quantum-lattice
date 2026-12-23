@@ -12,7 +12,7 @@ used (1e-5 and 1e-8) it returned the wrong set of levels on spinful
 supercells at symmetric k-points in every start vector tried, levels further
 from the shift in the place of the missing copies, with no error.
 ARPACK at its machine precision (tol=0) with a Krylov space of 4k vectors
-was right in every case measured (future_development/krylov_eigensolver.md,
+(and at least 20) was right in every case measured (future_development/krylov_eigensolver.md,
 measurement 1), so those settings are fixed here and a caller's own
 tolerance is not passed down.
 
@@ -33,6 +33,7 @@ import warnings
 
 import numpy as np
 import scipy.linalg as dlg
+from .lapackeigh import lapack_eigh
 import scipy.sparse.linalg as slg
 from scipy.sparse import csc_matrix, identity
 
@@ -61,6 +62,38 @@ check_maxrestart = 200
 # instead of 32 to 192 (krylov_eigensolver.md, stage 1)
 check_early_end = True
 arpack_maxiter = 10000 # at least, ARPACK's own default is 10n
+# the fewest vectors of the Krylov space of ARPACK, scipy's own floor (its
+# choose_ncv is max(2k+1,20)). With 4k alone a single state got a space of
+# 4 vectors, and on a level split into six copies 3e-8 apart (the honeycomb
+# 3x3 supercell 1e-9 away from Gamma) ARPACK did not converge in 10000
+# iterations; with 6 vectors or more it took 20 to 30 solves
+arpack_minncv = 20
+# restarts of ARPACK before the request is doubled, and the most doublings.
+# k that cuts a level split into close copies (a k-point 1e-9 away from a
+# point of symmetry) leaves ARPACK at its machine precision without
+# convergence, or converging after thousands of restarts, whatever the size
+# of its Krylov space; with the whole group of copies inside the request it
+# converges in tens. With a shift a healthy solve took 1 to 4 restarts, and
+# the slowest that converged with k alone about 80. At an edge, with no
+# shift, the restarts grow with n: 16 to 65 at n=1800 and 3200, 150 to 270
+# at n=20000, where one solve passed 300 and was enlarged twice, and gave
+# the same states in 27 s instead of 80
+arpack_budget = 300
+arpack_doublings = 3
+# a real matrix goes to ARPACK and the block solver as a complex one, and
+# its vectors come back real (_real_vectors). scipy hands a real matrix to
+# the real symmetric driver of ARPACK, which with a level of 4 or more
+# copies on the shift, or 1e-14 to 2e-12 of |m| from it, raised (vectors
+# that span no invariant subspace) or returned levels off by up to 5e-5;
+# the complex driver, the one every Hamiltonian of pyqula goes to, did not.
+# It costs 1.0 to 2.5 times the time of the real driver
+real_as_complex = True
+
+
+def _ncv(n,k):
+    """The size of the Krylov space of ARPACK for k states of a matrix of
+    dimension n: 4k, and at least arpack_minncv (eigs needs k+1<ncv<=n)"""
+    return min(n,max(4*k,2*k+1,arpack_minncv))
 
 
 def set_check(value=True):
@@ -114,18 +147,20 @@ def get_selection_names(): return list(selections)
 def _dense(m,k,sel,sigma,v0=None):
     """Every state from the dense diagonalization, then the k wanted"""
     from .. import algebra
-    es,vs = dlg.eigh(algebra.todense(m))
+    es,vs = lapack_eigh(algebra.todense(m))
     return es,vs
 
 
-def _arpack(m,k,sel,sigma,v0=None,lu=None):
+def _arpack(m,k,sel,sigma,v0=None,lu=None,maxiter=None):
     """ARPACK at its machine precision with a Krylov space of 4k vectors;
-    in shift-invert mode it gets the solve with the factorization lu"""
+    in shift-invert mode it gets the solve with the factorization lu.
+    maxiter is the number of restarts, by default the larger of
+    arpack_maxiter and 10n"""
     from .. import algebra
     n = m.shape[0]
-    ncv = min(n,max(4*k,2*k+1)) # ARPACK's eigs needs k+1<ncv<=n
-    kw = dict(k=k,which=sel.arpack,tol=0,ncv=ncv,v0=v0,
-            maxiter=max(arpack_maxiter,10*n))
+    ncv = _ncv(n,k)
+    if maxiter is None: maxiter = max(arpack_maxiter,10*n)
+    kw = dict(k=k,which=sel.arpack,tol=0,ncv=ncv,v0=v0,maxiter=maxiter)
     if sel.shift: # the solve with our own factorization
         kw["sigma"] = lu.sigma
         kw["OPinv"] = slg.LinearOperator((n,n),matvec=lu.solve,
@@ -136,6 +171,42 @@ def _arpack(m,k,sel,sigma,v0=None,lu=None):
 # the shift of every factorization is moved by this much, relative to |m|,
 # toward the side wanted (see _Factorization)
 shift_move = 1e-12
+# a level nearer than this to the moved shift, relative to |m|, is on it up
+# to rounding, and the shift is moved once more, to twice shift_move
+shift_round = 1e-13
+
+
+def _shift_moves():
+    """The moves of the shift tried in turn, relative to |m|"""
+    return (shift_move,2.*shift_move,1e-9)
+
+
+def _moved_by_levels(es,sigma,sel,scale):
+    """The shift moved as _Factorization moves it, from known levels es:
+    the first move of _shift_moves with no level within shift_round of |m|
+    of it, or the last one. The dense path and the Chebyshev filter select
+    with it, so that every solver selects alike"""
+    for move in _shift_moves():
+        s = sigma + _direction(sel)*move*scale
+        if len(es)==0 or np.min(np.abs(es-s))>shift_round*scale: break
+    return s
+
+
+def _level_on_shift(lu,n,scale):
+    """Whether a level of m sits within shift_round of |m| of the shift of
+    the factorization lu, from three steps of inverse iteration on a seeded
+    random vector: the growth of the norm is the 1/|e-sigma| of the
+    nearest level, and a random vector has a component on it"""
+    v = np.random.RandomState(0).randn(n)
+    if np.issubdtype(lu.dtype,np.complexfloating):
+        v = v+1j*np.random.RandomState(1).randn(n)
+    v = v/np.linalg.norm(v)
+    for step in range(3):
+        w = lu.solve(v)
+        growth = np.linalg.norm(w)
+        if not np.isfinite(growth): return True
+        v = w/growth
+    return growth*shift_round*scale>1.
 
 
 class _Factorization:
@@ -150,19 +221,28 @@ class _Factorization:
     in the inverse, and there ARPACK failed in 152 of 324 runs on random
     matrices with levels of up to 30 copies, and in 16 more returned the
     level split by the sign of its rounding. Moved, the level sits at 1e12
-    and every run passed (krylov_eigensolver.md, stage 2). If SuperLU still
-    finds a zero pivot, the shift is moved by 1e-9 of |m|."""
+    and every run passed (krylov_eigensolver.md, stage 2).
+
+    A level can also sit on the moved shift up to rounding, within
+    shift_round of |m|: then the shift is moved to twice shift_move, so that
+    the level is on the side wanted, 1e-12 of |m| from the shift. On the
+    honeycomb 3x3 metal with a level placed 1e-15 of |m| from the moved
+    shift, "below" raised for a state that is not there and "above" once
+    returned a wrong set with no error. If SuperLU finds a zero pivot at
+    both, the shift is moved by 1e-9 of |m|."""
     def __init__(self,m,sigma,scale,direction=1):
         n = m.shape[0]
         self.dtype = np.result_type(m.dtype,np.asarray(sigma).dtype,float)
         one = identity(n,dtype=self.dtype,format="csc")
-        for move in (shift_move,1e-9):
+        moves = _shift_moves()
+        for move in moves:
             s = sigma + direction*move*scale
             try:
                 self.lu = slg.splu(csc_matrix(m-s*one,dtype=self.dtype))
-                self.sigma = s
-                return
             except RuntimeError: continue # exactly singular
+            self.sigma = s
+            if move!=moves[-1] and _level_on_shift(self,n,scale): continue
+            return
         raise PartialDiagonalizationError("the factorization of H-sigma is "
                 "singular at the shift sigma="+str(sigma)+" and within "
                 +str(1e-9*scale)+" of it")
@@ -249,7 +329,7 @@ def _leading_outside(op,L,n,dtype,score,stop,small,seed,bounded=None,
             Q = np.hstack([Q,V]) ; AQ = np.hstack([AQ,AV])
             V = _orthogonalize(AV,[L,Q])
         T = np.conjugate(np.conjugate(AQ.T)@Q).T # Q^dagger AQ, no copy of Q
-        th,S = dlg.eigh((T+np.conjugate(T.T))/2.)
+        th,S = lapack_eigh((T+np.conjugate(T.T))/2.)
         order = np.argsort(-score(th),kind="stable")
         th = th[order] ; S = S[:,order]
         X = Q@S
@@ -271,6 +351,55 @@ def _leading_outside(op,L,n,dtype,score,stop,small,seed,bounded=None,
         if V.shape[1]==0: V = _orthogonalize(rand(block),[L,Q])
         if V.shape[1]==0: return out(th[0],napply,"converged",X) # nothing left
     return out(th[0],napply,"unconverged",X)
+
+
+# the states just across the shift that the check of a one-sided selection
+# takes out first (see _near_across): those whose 1/(e-sigma) is more than
+# across_ratio times that of the k-th state, which makes the rounding of the
+# solve along them, eps times their 1/(e-sigma), a thousandth of the margin
+across_ratio = 1e-3*check_tol/np.finfo(float).eps
+across_block = 2 # vectors of the random block of one round
+across_steps = 4 # block steps of one round
+across_rounds = 8
+across_residual = 1e-3 # relative residual of a state taken out
+
+
+def _near_across(op,L,n,dtype,unwanted,big,seed):
+    """Orthonormal columns, orthogonal to the orthonormal L, spanning the
+    states that op (the shift-invert solve) maps to theta=1/(e-sigma) with
+    unwanted(theta) and |theta|>big: the states on the side of the shift that
+    is not asked for, and so close to it that the rounding of the solve
+    along them is not small against the margin of the check. Each round is
+    a few block steps from a random block outside L and the states taken
+    out so far, and the rounds stop at the first that takes out none.
+    Returns the columns and the number of solves"""
+    rng = np.random.RandomState(seed)
+    U = np.zeros((n,0),dtype=dtype)
+    napply = 0
+    for _ in range(across_rounds):
+        B = np.hstack([L,U])
+        nout = n-B.shape[1]
+        if nout<=0: break
+        x = rng.randn(n,min(across_block,nout))
+        if np.issubdtype(dtype,np.complexfloating):
+            x = x+1j*rng.randn(*x.shape)
+        V = _orthogonalize(x,[B])
+        Q = np.zeros((n,0),dtype=dtype) ; AQ = np.zeros((n,0),dtype=dtype)
+        for step in range(across_steps):
+            if V.shape[1]==0: break
+            AV = op(V) ; napply += V.shape[1]
+            AV = AV - _along(B,AV)
+            Q = np.hstack([Q,V]) ; AQ = np.hstack([AQ,AV])
+            V = _orthogonalize(AV,[B,Q])
+        if Q.shape[1]==0: break
+        T = np.conjugate(np.conjugate(AQ.T)@Q).T # Q^dagger AQ
+        th,S = lapack_eigh((T+np.conjugate(T.T))/2.)
+        X = Q@S
+        res = np.linalg.norm(AQ@S-X*th[None,:],axis=0)
+        out = (np.abs(th)>big)&unwanted(th)&(res<=across_residual*np.abs(th))
+        if not np.any(out): break
+        U = np.hstack([U,_orthogonalize(X[:,out],[L,U])])
+    return U,napply
 
 
 def _missing_state(m,es,vs,k,sel,sigma,lu,scale,seed):
@@ -303,13 +432,26 @@ def _missing_state(m,es,vs,k,sel,sigma,lu,scale,seed):
         margin = check_tol*scale
         small = lambda r,th: r<=margin
     stop = lambda th: key(np.array([energy(th)]))[0] > key(np.array([ek]))[0]+margin
+    if not sel.shift: thk = ek
+    elif ek!=lu.sigma: thk = 1./(ek-lu.sigma)
+    else: thk = np.inf # a level on the shift: no early end
     bounded = None
     if check_early_end: # the leading Ritz value, plus its residual, is
         # already behind the k-th state returned
-        if not sel.shift: thk = ek
-        elif ek!=lu.sigma: thk = 1./(ek-lu.sigma)
-        else: thk = np.inf # a level on the shift: no early end
         bounded = lambda r,th: score(th)+r < score(thk)-check_tol*np.abs(thk)
+    if sel.shift and _name(sel)!="nearest" and np.isfinite(thk):
+        # a state just across the shift, on the side not asked for, is not
+        # among vs, and its theta (5e9 for a state 2e-10 below the shift of
+        # "above") gives the solve a rounding of eps times that along it,
+        # the size of the margin. The check then did not converge in its
+        # 200 restarts and warned (1e-13 to 3e-10 of the shift, on the
+        # honeycomb 3x3 metal), so it runs outside those states too. They
+        # are not wanted, so taking them out cannot hide a missed one
+        unwanted = (lambda t: t<0.) if _name(sel)=="above" else (lambda t: t>0.)
+        U,nacross = _near_across(op,vs,m.shape[0],vs.dtype,unwanted,
+                across_ratio*np.abs(thk),seed)
+        _stats["check_applies"] += nacross
+        if U.shape[1]>0: vs = np.hstack([vs,U])
     th,napply,status = _leading_outside(op,vs,m.shape[0],vs.dtype,score,stop,
             small,seed,bounded=bounded)
     _stats["check_applies"] += napply
@@ -328,7 +470,7 @@ def _name(sel):
 
 
 # counters for the measurements of the record, not used by the code
-_stats = {"check_applies":0,"resolves":0,"block_applies":0,
+_stats = {"check_applies":0,"resolves":0,"enlarged":0,"block_applies":0,
         "block_probes_found":0,"block_residual":0.}
 
 
@@ -347,6 +489,11 @@ block_tol = 1e-10 # residual |m x - e x| of a locked pair, relative to |m|
 block_maxrestart = 2000
 block_maxprobe = 50
 block_seed = 0 # of the random start block and the vectors added later
+# residual |m v - e v| of a returned state, relative to |m|, above which the
+# block solver raises. With the shift on a level of many copies ARPACK and
+# this solver leave up to 2e-4 with the levels right to 1e-8, and the values
+# that are not levels had 7e-2 and more
+block_reject = 1e-3
 
 
 def _orth2(W,bases,drop=1e-10):
@@ -449,7 +596,7 @@ def _block_lock(op,L,n,dtype,score,residual,tol,target,rng,v0=None):
         # an invariant space, or the whole complement: with a basis as
         # large as the complement, _orth2 returns columns of rounding noise
         exact = V.shape[1]==0 or nq>=nout
-        th,S = dlg.eigh((T[:nq,:nq]+np.conjugate(T[:nq,:nq].T))/2.)
+        th,S = lapack_eigh((T[:nq,:nq]+np.conjugate(T[:nq,:nq].T))/2.)
         order = np.argsort(-score(th),kind="stable")
         th = th[order] ; S = S[:,order]
         a = target-len(th_locked) # pairs still wanted
@@ -537,7 +684,7 @@ def _block(m,k,sel,sigma,v0=None,lu=None,check=None):
     Q = dlg.qr(L,mode="economic")[0]
     MQ = m@Q
     H = np.conjugate(np.conjugate(MQ.T)@Q).T
-    es,S = dlg.eigh((H+np.conjugate(H.T))/2.)
+    es,S = lapack_eigh((H+np.conjugate(H.T))/2.)
     vs = Q@S
     _stats["block_residual"] = float(np.max(np.linalg.norm(MQ@S-vs*es[None,:],
         axis=0))) if len(es)>0 else 0.
@@ -816,7 +963,7 @@ def _chebyshev(m,k,sel,sigma,v0=None,eigh_prec=None):
                 Q = fill(filt(X,plan.coef,prec),X.shape[1])
                 HQ = m@Q
                 T = np.conjugate(Q.T)@HQ
-                es,S = dlg.eigh((T+np.conjugate(T.T))/2.)
+                es,S = lapack_eigh((T+np.conjugate(T.T))/2.)
                 X = Q@S
                 res = np.linalg.norm(HQ@S-X*es[None,:],axis=0)
                 pv = _cf.values(plan.coef,xhat(es))
@@ -904,12 +1051,33 @@ def _chebyshev(m,k,sel,sigma,v0=None,eigh_prec=None):
         _stats["cheb_columns"] += filt.columns
 
 
+def _dacp(m,k,sel,sigma,v0=None,eigh_prec=None):
+    """The dual Chebyshev solver, see dacp.py"""
+    from . import dacp
+    return dacp.solve(m,k,sel,sigma)
+
+
 solvers = {"arpack":_arpack,"block":_block,"dense":_dense,
-        "chebyshev":_chebyshev}
+        "chebyshev":_chebyshev,"dacp":_dacp}
 default_solver = "arpack" # the solver of partial_eigh when none is given
 
 
 def get_solver_names(): return list(solvers)
+
+
+def set_default_solver(solver="arpack"):
+    """Choose the solver of every partial diagonalization of pyqula that
+    does not name one, one of get_solver_names()"""
+    global default_solver
+    default_solver = _check_solver(solver)
+
+
+def _check_solver(solver):
+    solver = keywords.canonical(solver,solvers)
+    if solver not in solvers:
+        raise ValueError("unknown solver %r of partial_eigh; the accepted "
+                "ones are %s"%(solver,", ".join(repr(s) for s in solvers)))
+    return solver
 
 
 def partial_eigh(m,k,sigma=None,which="nearest",solver=None,
@@ -923,14 +1091,18 @@ def partial_eigh(m,k,sigma=None,which="nearest",solver=None,
     "block", the thick-restart block Lanczos of this module, "chebyshev",
     the Chebyshev filter diagonalization of this module, which needs no
     factorization and runs its filter on the device when pyqula.gpu is set
-    to it (eigh_prec is its precision there, "double" or "single"), or "dense";
-    with k of at least n-1 the dense diagonalization is used, ARPACK cannot
+    to it (eigh_prec is its precision there, "double" or "single"), "dacp",
+    the dual Chebyshev solver of dacp.py, with no factorization either and
+    about ten times fewer products with the matrix, on the CPU only, or
+    "dense"; with k of at least n-1 the dense diagonalization is used, ARPACK cannot
     return that many. check switches the completeness check for this call,
     see set_check for the default; it applies to ARPACK only, the block
     solver always runs its probe. A shift is moved by shift_move (1e-12) of
     |m| toward the side wanted, so that a level on it, also up to rounding,
-    counts on that side, see _Factorization. v0 is the start vector (of ARPACK, or the first one of
-    the block), a seeded random one if none is given."""
+    counts on that side, and to twice that when a level sits on the moved
+    shift up to rounding, see _Factorization; every solver selects with the
+    same moved shift. v0 is the start vector (of ARPACK, or the first one
+    of the block), a seeded random one if none is given."""
     which = keywords.canonical(which,selections)
     if which not in selections:
         raise ValueError("unknown selection which=%r of partial_eigh; the "
@@ -938,10 +1110,7 @@ def partial_eigh(m,k,sigma=None,which="nearest",solver=None,
                     for s in selections)))
     sel = selections[which]
     if solver is None: solver = default_solver
-    solver = keywords.canonical(solver,solvers)
-    if solver not in solvers:
-        raise ValueError("unknown solver %r of partial_eigh; the accepted "
-                "ones are %s"%(solver,", ".join(repr(s) for s in solvers)))
+    solver = _check_solver(solver)
     if sel.shift and sigma is None:
         raise ValueError("which=%r needs a shift sigma"%which)
     if not sel.shift and sigma is not None:
@@ -962,20 +1131,54 @@ def partial_eigh(m,k,sigma=None,which="nearest",solver=None,
                     +str(sigma)+"; a complex shift goes to krylov.eigs")
         sigma = float(np.real(sigma))
     scale = _scale(m)
+    if m.count_nonzero()==0:
+        # a zero matrix: every state is at zero, and any orthonormal
+        # vectors are its states. Its norm gives no scale for the move of
+        # the shift, and ARPACK and the block solver raised
+        es = np.zeros(k)
+        vs = np.eye(n,k,dtype=np.result_type(m.dtype,float))
+        return (es,vs) if return_eigenvectors else es
     if v0 is None: v0 = np.random.RandomState(0).randn(n)
     sigma0 = sigma # as given, for the messages
-    if solver=="dense" or k>=n-1: # every state
+    # the basis of the block solver has max(4k,k+4 block_size) vectors. When
+    # that is the whole space the dense diagonalization is cheaper, and the
+    # block solver locked every pair there with no residual test: with the
+    # shift on a degenerate level it returned levels that do not exist, with
+    # a residual of order one (bug_audit_13.md, B2)
+    whole = solver=="block" and max(4*k,k+4*block_size)>=n
+    if solver=="dense" or k>=n-1 or whole: # every state
         # the shift moved as for a factorization, so that a level on it is
         # selected the same way by every solver
-        if sel.shift: sigma = sigma + _direction(sel)*shift_move*scale
         es,vs = _dense(m,k,sel,sigma)
+        if sel.shift: sigma = _moved_by_levels(es,sigma,sel,scale)
         es,vs = _select(es,vs,k,sel,sigma,scale)
         return (es,vs) if return_eigenvectors else es
-    if solver=="chebyshev": # no factorization; its probe is the check
-        if sel.shift: sigma = sigma + _direction(sel)*shift_move*scale
-        es,vs = _chebyshev(m,k,sel,sigma,v0=v0,eigh_prec=eigh_prec)
+    if solver in ("chebyshev","dacp"): # no factorization; its probe is the check
+        filtered = solvers[solver]
+        s = sigma + _direction(sel)*shift_move*scale if sel.shift else None
+        if sel.shift and which!="nearest": # a window that reaches
+            # shift_round of |m| past the moved shift, so that a level on it
+            # up to rounding is among the converged states on either side
+            s = s + _direction(sel)*shift_round*scale
+        es,vs = filtered(m,k,sel,s,v0=v0,eigh_prec=eigh_prec)
+        if sel.shift:
+            # the shift moved as for the LU, from the converged levels; a
+            # level on it up to rounding is wanted with the next move, so
+            # the filter runs again there, with a window that holds it
+            s1 = sigma + _direction(sel)*shift_move*scale
+            sigma = _moved_by_levels(es,sigma,sel,scale)
+            if sigma!=s1:
+                es,vs = filtered(m,k,sel,sigma,v0=v0,eigh_prec=eigh_prec)
         es,vs = _select(es,vs,k,sel,sigma,scale)
         return (es,vs) if return_eigenvectors else es
+    real = not np.iscomplexobj(m.data)
+    mreal = m # as given, for the real vectors
+    if real and real_as_complex: m = m.astype(np.complex128)
+    def give(es,vs): # real vectors for a real matrix
+        if not return_eigenvectors: return es
+        if real and real_as_complex:
+            es,vs = _real_vectors(mreal,es,vs,k,sel,sigma,scale)
+        return es,vs
     lu = _factorization(m,sel,sigma,scale) if sel.shift else None
     # the selection and the check use the shift the factorization was made
     # at: a level on the shift, moved, is then on the side wanted
@@ -983,10 +1186,47 @@ def partial_eigh(m,k,sigma=None,which="nearest",solver=None,
     if solver=="block": # its probe is the completeness check
         es,vs = _block(m,k,sel,sigma,v0=v0,lu=lu,check=check)
         es,vs = _select(es,vs,k,sel,sigma,scale)
-        return (es,vs) if return_eigenvectors else es
-    def solve(kk): # ARPACK, or every state when kk is too many for it
-        if kk>=n-1: return _dense(m,kk,sel,sigma)
-        return _arpack(m,kk,sel,sigma,v0=v0,lu=lu)
+        # the pairs are locked on the residual of the shift-invert operator.
+        # With the shift on a level of many copies a state far from it can
+        # be locked before it is a state of m, and the last Rayleigh-Ritz
+        # then gives a value between two levels (bug_audit_13.md, B2)
+        res = float(np.max(np.linalg.norm(m@vs-vs*es[None,:],axis=0)))
+        if res>block_reject*scale:
+            raise PartialDiagonalizationError("the block solver returned a "
+                    "state with a residual |m v - e v| of "+str(res)+", above "
+                    +str(block_reject)+" of |m|, for "+which
+                    +(", sigma="+str(sigma0) if sel.shift else "")+", k="
+                    +str(k)+". This happens with the shift on a level of "
+                    "many copies, where the solves lose precision; "
+                    "solver='arpack' or solver='dense' gives the states")
+        return give(es,vs)
+    def solve(kk):
+        """ARPACK for kk states, or every state when kk is too many for it.
+        ARPACK that does not converge in arpack_budget restarts gets twice
+        the states, up to arpack_doublings times, the last time with its
+        full number of restarts; the states beyond kk are dropped later by
+        the selection"""
+        for doubling in range(arpack_doublings+1):
+            if kk>=n-1: return _dense(m,kk,sel,sigma)
+            last = doubling==arpack_doublings
+            try:
+                return _arpack(m,kk,sel,sigma,v0=v0,lu=lu,
+                        maxiter=None if last else arpack_budget)
+            except slg.ArpackNoConvergence as error:
+                if last:
+                    raise PartialDiagonalizationError("ARPACK did not "
+                        "converge for a partial diagonalization ("+which
+                        +(", sigma="+str(sigma0) if sel.shift else "")
+                        +", k="+str(k)+"), also with "+str(kk)+" states "
+                        "requested and its full number of restarts. This "
+                        "happens when k cuts a degenerate level split into "
+                        "many close copies, then ask for every copy of it, "
+                        "or when the levels are dense near the states asked "
+                        "for, as at an edge of a large spectrum, then ask "
+                        "for more states; solver='dense' works for a matrix "
+                        "small enough") from error
+                _stats["enlarged"] += 1
+                kk = 2*kk
     es,vs = solve(k)
     if check:
         missed = _missing_state(m,es,vs,k,sel,sigma,lu,scale,seed=1)
@@ -1000,7 +1240,33 @@ def partial_eigh(m,k,sigma=None,which="nearest",solver=None,
                         +", k="+str(k)+") missed the state at energy "
                         +str(missed)+" twice, also with 2k states")
     es,vs = _select(es,vs,k,sel,sigma,scale)
-    return (es,vs) if return_eigenvectors else es
+    return give(es,vs)
+
+
+def _real_vectors(m,es,vs,k,sel,sigma,scale):
+    """The k wanted eigenpairs of the real symmetric m with real
+    orthonormal eigenvectors, from the complex orthonormal ones vs.
+
+    The real and imaginary parts of an eigenvector of a real matrix are
+    eigenvectors of the same level, so their span is invariant under m. With
+    P the projector on the span of vs, the squared singular values of
+    [Re vs, Im vs] are the eigenvalues of Re P, which commutes with m. They
+    come in pairs (1+c)/2 and (1-c)/2, so at least as many as the vectors
+    are above 1/2, and each of those directions is known as well as vs is.
+    The directions above 0.5 (in the singular value) therefore span an
+    invariant space that holds the states wanted, and a Rayleigh-Ritz in it
+    gives them. It can hold more copies of the level that k cuts than vs
+    did, so the k wanted are selected again."""
+    # the vectors used to be made level by level, a level being the energies
+    # within 1e-10 of |m| of each other. The copies of one level that came
+    # back split by more than that were then made real one by one, and two
+    # of them could give the same vector (bug_audit_13.md, B1)
+    W = np.hstack([vs.real,vs.imag])
+    U,s,_ = np.linalg.svd(W,full_matrices=False)
+    U = U[:,s>0.5]
+    T = U.T@(m@U)
+    es,Y = lapack_eigh((T+T.T)/2.)
+    return _select(es,U@Y,k,sel,sigma,scale)
 
 
 def eigs(m,k,sigma=None,which="LM",return_eigenvectors=True):
@@ -1017,5 +1283,5 @@ def eigs(m,k,sigma=None,which="LM",return_eigenvectors=True):
                 +" states for a matrix of dimension "+str(n)+", got k="+str(k))
     v0 = np.random.RandomState(0).randn(n)
     return slg.eigs(m,k=k,sigma=sigma,which=which,tol=0,
-            ncv=min(n,max(4*k,2*k+1)),v0=v0,maxiter=max(arpack_maxiter,10*n),
+            ncv=_ncv(n,k),v0=v0,maxiter=max(arpack_maxiter,10*n),
             return_eigenvectors=return_eigenvectors)

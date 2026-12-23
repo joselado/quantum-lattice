@@ -13,7 +13,7 @@ of documentation/guide/optical-conductivity.md):
   pairs of a susceptibility, are weighted by -df/dE, which is zero on every
   point of a k-mesh at T=0. T=delta resolves it on the same mesh that
   resolves the broadening. Resolved by kubo_temperature. Two exceptions:
-  the spin responses dressed on a mean field (the family below), whose
+  the responses dressed on a mean field (the family below), whose
   Goldstone zero needs the occupations the mean field was converged
   with, and the dc conductivity of kpmkubo with mode="singleshot", a
   formula at T=0.
@@ -37,6 +37,25 @@ of documentation/guide/optical-conductivity.md):
   on the routes of chitk/spinchi.py). The
   bare responses (RPA=False, get_chi) and the bond-only spinon saddle
   (h.site_spin_vertex) keep T=delta. Resolved by mean_field_temperature.
+  The charge response get_densitychi_RPA and get_plasmon_bands are in
+  this family when they dress with the onsite interaction that the loop
+  recorded (chitk/densitychi.py, chitk/channelchi.py): the response is
+  then the derivative of the loop, and in a superconductor the zero
+  mode of the phase needs the occupations of the loop. With a U of the
+  call on a Hamiltonian that recorded none, or with a recorded
+  interaction between sites, they are in the Kubo family, T=delta.
+  The Kondo tunneling spectrum of the spinons (kondotk/spinonspectrum.py,
+  SpinonHamiltonian.get_kondo_spectrum) takes the spinon occupations at
+  h.temperature too, and the temperature T of the electrodes otherwise,
+  and the spin response of the moments of a Kondo lattice
+  (kondotk/momentchi.py, get_moment_spinchi) takes h.temperature, and
+  T=delta without a loop temperature.
+  The responses of this family also take the ensemble of the loop
+  (h.holds_filling): for a loop that held its filling they hold the
+  number of electrons at q=0 and in a 0D Hamiltonian
+  (chitk.channelchi.fixed_number). The dressed ones, and the TDHF
+  magnons of bsetk/spinflip.py, take the k-mesh of the loop too (h.nk),
+  and refuse another nk (chitk.channelchi.loop_nk).
 - The density-matrix family (get_density_matrix, get_filling, get_vev,
   get_magnetization) reads h.temperature, the temperature the mean field
   was converged at. That rule lives in densitymatrix.default_smearing,

@@ -158,7 +158,35 @@ class Embedding():
         the pristine h. It used to return the hoppings of the pristine h,
         so the loop replaced the defect by the pristine cell"""
         return {(0,0,0): self.m}
-    def shift_fermi(self,mu): self.H.shift_fermi(mu)
+    @property
+    def intra(self):
+        """The onsite matrix m of the embedded cell, with the defect in
+        it, which the mean-field loops read as the cell of a Hamiltonian"""
+        return self.m
+    def shift_fermi(self,mu):
+        """Add the number mu to the onsite energies of the crystal and of
+        the embedded cell, as Hamiltonian.shift_fermi does (-mu on the
+        holes of a Nambu Hamiltonian). The crystal is replaced and not
+        changed in place, since the shallow copies of an Embedding that the
+        mean-field loops take share it. A boundary selfenergy that is a
+        function of the energy moves with the levels"""
+        old = algebra.todense(_embedded_cell(self).intra)
+        self.H = self.H.copy()
+        self.H.shift_fermi(mu)
+        self.m = self.m + (algebra.todense(_embedded_cell(self).intra) - old)
+        if callable(self.selfenergy):
+            from .embeddingtk.boundaryembedding import shift_selfenergy
+            self.selfenergy = shift_selfenergy(self.selfenergy,mu)
+    def _refuse_filling(self,*args,**kwargs):
+        """The answer to a search of the Fermi level from a filling"""
+        raise ValueError("an embedded cell has no Bloch Hamiltonian and no "
+                "filling of its own, since it exchanges electrons with the "
+                "infinite crystal around it, which sets the Fermi level. A "
+                "mean field of an Embedding needs the chemical potential "
+                "fermi= and not filling=; fermi=0. is the Fermi level of a "
+                "crystal h that was already shifted to it")
+    get_hk_gen = _refuse_filling # the search diagonalizes H(k)
+    get_fermi4filling = _refuse_filling
     def get_total_energy(self,**kwargs): return 0.0
     def get_didv(self,**kwargs):
         from .embeddingtk import didv
@@ -182,7 +210,10 @@ class Embedding():
 def dos_impurity(h,vc=None,energies=np.linspace(-.5,.5,20),
                    mode="adaptive",delta=0.01,nk=None,verbose=False,
                    use_generator=False,write=None):
-  """ Calculates the green function using the embedding technique
+  """The density of states -Im Tr G/pi of the pristine cell and of the
+  defective cell vc, by the embedding technique, with the normalization of
+  h.get_dos and of Embedding.get_dos. It returned -Im Tr G, pi times the
+  DOS (bug_audit_12.md #15).
 
   nk: the k-mesh of a mode that sums over one ("renormalization" in 2d,
       "full", the generator, the tetrahedra). By default k_mesh(delta)
@@ -213,8 +244,8 @@ def dos_impurity(h,vc=None,energies=np.linspace(-.5,.5,20),
     g,selfe = gselfe
     emat = iden*(energy + delta*1j)  # E +i\delta
     gv = lg.inv(emat - vc -selfe)   # Green function of a vacancy, with selfener
-    d = -np.trace(g).imag  # save DOS of the pristine
-    dv = -np.trace(gv).imag  # save DOS of the defected
+    d = -np.trace(g).imag/np.pi  # DOS of the pristine
+    dv = -np.trace(gv).imag/np.pi  # DOS of the defective
     if not silent: print("Done",energy)
     return [d,dv]
   if mode=="triangle" and not use_generator:
@@ -240,7 +271,8 @@ def bulk_and_surface(h1,nk=100,energies=np.linspace(-1.,1.,100),write=None,**kwa
   write = filewrite.resolve(write,True) # the call, else the global switch
   from scipy.sparse import csc_matrix,bmat
   if h1.dimensionality==2:
-      kpath = [[k,0.,0.] for k in np.linspace(0.,1.,nk)]
+      # periodic mesh, k=0 and k=1 are the same point
+      kpath = [[k,0.,0.] for k in np.linspace(0.,1.,nk,endpoint=False)]
   else:
       raise NotImplementedError("bulk_and_surface is only implemented for 2d "
               "Hamiltonians")

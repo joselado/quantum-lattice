@@ -8,6 +8,10 @@
 # here and a dense one to the dense functions, which stay as they are; each
 # function below names the dense one it mirrors, and
 # tests/scf/test_sparse_kpm_mean_field.py holds the two to each other.
+# The exact loop of scftk/spinspin.py uses the same storage from
+# limits.sparse_mean_field_dimension states on, with a dense Hamiltonian:
+# update_dense_hamiltonian and DenseStart are its two own pieces, and
+# tests/scf/test_sparse_storage_exact_loop.py holds it to the dense loop.
 import itertools
 
 import numpy as np
@@ -159,11 +163,13 @@ def interaction(h, V1=0.0, V2=0.0, V3=0.0, U=None, Vr=None, rcut=None,
     return v
 
 
-def needed_entries(v, n, has_eh=False, blocks=False, tol=1e-10):
-    """Sparse counterpart of densitymatrix_kpm.required_elements (and
-    required_elements_eh for a Nambu density matrix of dimension n): the
-    entries of the density matrix the mean field and its double counting
-    read, as {direction: (rows, cols)} index arrays. Per entry v[d][a,b]:
+def needed_entries(v, n, has_eh=False, blocks=False, tol=1e-10,
+        onsite_blocks=False):
+    """The rule of densitymatrix_kpm.required_elements (and
+    required_elements_eh for a Nambu density matrix of dimension n) for
+    dense or sparse v: the entries of the density matrix the mean field
+    and its double counting read, as {direction: (rows, cols)} index
+    arrays. Per entry v[d][a,b]:
     dm[d][a,b] (the double counting), dm[-d][b,a] (the Fock term) and the
     occupations dm[0][a,a] and dm[0][b,b] (the Hartree term); with Nambu,
     each of these at the electron positions of the Nambu basis, and the
@@ -178,7 +184,10 @@ def needed_entries(v, n, has_eh=False, blocks=False, tol=1e-10):
     the spin of a site (or, with Nambu, its electrons and its holes), which
     a channel decoupled in a rotated spin frame needs: the rotation mixes
     the two indexes of every such block (spinspin._block_rotate), so a
-    rotated entry is exact only where its whole block was computed."""
+    rotated entry is exact only where its whole block was computed.
+    onsite_blocks=True adds the onsite spin block of every orbital
+    (mfconstrains.onsite_spin_entries), which the projection of the
+    density matrix of no_net_moment reads."""
     if isinstance(v, dict): v = [v]
     out = dict()
     def add(d, r, c): out.setdefault(d, []).append((r, c))
@@ -196,6 +205,9 @@ def needed_entries(v, n, has_eh=False, blocks=False, tol=1e-10):
         add((0, 0, 0), e(a), e(a))
         add((0, 0, 0), e(b), e(b))
         if has_eh: add(_minus(d), e(b ^ 1), hole(a))
+    if onsite_blocks:
+        from .mfconstrains import onsite_spin_entries
+        add((0, 0, 0), *onsite_spin_entries(n, has_eh=has_eh))
     needed = dict()
     for d, lists in out.items():
         r = np.concatenate([r for (r, c) in lists])
@@ -296,30 +308,27 @@ def get_mf(v, dm, has_eh=False, compute_anomalous=True, compute_normal=True,
     return get_mf_normal(v, dm, **kwargs)
 
 
-def get_dc_energy(v, dm):
-    """Sparse counterpart of densitydensity.get_dc_energy (through
-    get_dc_energy_jit): -v[d][i,j] n_i n_j + v[d][i,j] |dm[d][i,j]|^2
-    summed over the entries of v"""
-    occ = dm[(0, 0, 0)].diagonal()
-    out = 0.0
-    for d in v:
-        m = coo_matrix(v[d])
-        out -= np.sum(m.data*occ[m.row]*occ[m.col])
-        c = _entries(dm[d], m.row, m.col) if d in dm else 0.*m.data
-        out += np.sum(m.data*c*np.conjugate(c))
-    return np.real(out)
-
-
-def get_dc_energy_anomalous(mf, dm):
-    """Sparse counterpart of superscf.get_dc_energy_anomalous, minus half
-    the expectation value of the pairing part of the mean field"""
-    from ..superconductivity import get_eh_sector
-    out = 0.0
-    for d in mf:
-        m = get_eh_sector(mf[d], i=0, j=1)
-        if m.nnz == 0 or d not in dm: continue
-        out += get_eh_sector(dm[d], i=0, j=1).multiply(m).sum()
-    return -np.real(out)/2.
+def update_dense_hamiltonian(tdict, mf):
+    """Counterpart of densitydensity.update_hamiltonian for dense
+    hoppings tdict and a sparse mean field mf: each hopping matrix is
+    copied once and the stored entries of the mean field are added to the
+    copy in place. The dense sum goes through MultiHopping, which walks
+    all n^2 entries of every direction five times (two sums and three
+    copies). The entries are the same bit for bit, since an entry the
+    mean field does not store adds zero. A direction that only the mean
+    field has comes out dense as well"""
+    out = dict()
+    mf = {tuple(d): m for (d, m) in mf.items()}
+    tdict = {tuple(d): m for (d, m) in tdict.items()}
+    for d in list(tdict) + [d for d in mf if d not in tdict]:
+        if d in tdict: m = np.array(tdict[d], dtype=np.complex128) # a copy
+        else: m = np.zeros(mf[d].shape, dtype=np.complex128)
+        if d in mf:
+            c = coo_matrix(mf[d])
+            c.sum_duplicates() # each entry once, for the indexed sum
+            m[c.row, c.col] += c.data
+        out[d] = m
+    return out
 
 
 def as_sparse(mf):
@@ -330,6 +339,60 @@ def as_sparse(mf):
     diff_mf) then measures the change of a dense matrix per site instead
     of per stored entry, a different number for the same change"""
     return {d: csr_matrix(m, dtype=np.complex128) for (d, m) in mf.items()}
+
+
+class DenseStart():
+    """The random start of a dense loop, for a loop that stores its mean
+    field sparse and has to stay on the same iterates (the exact loop of
+    scftk.spinspin, sparse_ed).
+
+    The dense loop starts from random numbers on all n^2 entries of every
+    direction (densitydensity.random_hermitian_guess). Plain mixing never
+    reads those entries. It only multiplies them by 1-mix at every
+    iteration, so the iterate of the dense loop is S + c G, with G the
+    start, c = (1-mix)^k and S the part that the loop builds, which lives
+    on the coupled pairs. Here G is kept once as dense matrices with the
+    number c, and the loop mixes S alone as sparse matrices. The start
+    enters in two places, the Hamiltonian (add_to) and the convergence
+    check (diff_correction). Once c is below DROP the start moves no
+    level by more than the rounding of the diagonalization, and alive()
+    tells the loop to forget it."""
+    DROP = 1e-20
+    def __init__(self, G):
+        self.G, self.c = G, 1.
+        self._norms()
+    def _norms(self):
+        self.norm = {d: np.sum(np.abs(m)) for (d, m) in self.G.items()}
+    def alive(self): return self.c > self.DROP
+    def add_to(self, hop):
+        """Add c G in place to the dense hoppings hop"""
+        for (d, m) in self.G.items(): hop[d] += self.c*m
+        return hop
+    def mix(self, mix, callback=None):
+        """One mixing step: c is multiplied by 1-mix. callback is the
+        constraint of the loop on the mixed mean field. The named
+        constraints are real-linear maps P, so P(S + c G) = P(S) + c P(G):
+        the loop applies P to S, and here it is applied to G"""
+        self.c *= 1. - mix
+        if callback is not None:
+            self.G = {d: np.asarray(m) for (d, m) in callback(self.G).items()}
+            self._norms()
+    def diff_correction(self, mfnew, mf):
+        """What the start adds to the summed modulus of mfnew - mf over
+        all entries, where mf stands for the sparse part S of the iterate
+        S + c G: the sum of |mfnew - S - c G| minus the sum of
+        |mfnew - S|. Away from the entries that mfnew - S stores it is
+        c times the sum of |G|"""
+        out = 0.
+        for (d, g) in self.G.items():
+            out += self.c*self.norm[d]
+            if d not in mf: continue
+            delta = coo_matrix(mfnew[d] - mf[d] if d in mfnew else -mf[d])
+            delta.sum_duplicates() # each entry once
+            x = self.c*g[delta.row, delta.col]
+            out += np.sum(np.abs(delta.data - x) - np.abs(delta.data)
+                    - np.abs(x))
+        return out
 
 
 def random_guess(v, h, scale=1.0):

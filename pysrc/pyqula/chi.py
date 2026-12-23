@@ -6,6 +6,7 @@ from numba import jit
 from numba import prange
 import numba
 from . import algebra
+from .check import require_hermitian
 from .operators import Operator
 
 
@@ -16,6 +17,7 @@ def chargechi(h,i=0,j=0,es=np.linspace(-3.0,3.0,100),delta=0.01,temp=1e-7):
     if h.dimensionality!=0:
         raise ValueError("the charge response function is only implemented "
                 "for 0d Hamiltonians")
+    require_hermitian(h,"the charge response function")
     hk = h.get_hk_gen() # get generator
     m = hk(0) # get Hamiltonian
     esh,ws = algebra.eigh(m)
@@ -51,8 +53,8 @@ def elementchi(ws1,es1,ws2,es2,omegas,ii,jj,T,delta,out):
           # times conj(psi_m(jj)) psi_n(jj). This used to conjugate the
           # wrong member of each pair, which agrees only for real
           # amplitudes and otherwise breaks the gauge invariance of the
-          # response. chitk/static.py's elementchi and chitk/chiAB.py's
-          # chiAB_jit both already write it this way.
+          # response. chitk/static.py's elementchi already writes it this
+          # way.
           fac = np.conjugate(ws1[i][ii])*ws2[j][ii] # add the factor
           fac *= np.conjugate(ws2[j][jj])*ws1[i][jj] # add the factor
           fac *= oi - oj # occupation factor
@@ -96,6 +98,7 @@ def chargechi_row(h,i=0,es=np.linspace(-3.0,3.0,100),delta=1e-6,temp=1e-7):
     if h.dimensionality!=0:
         raise ValueError("the charge response function is only implemented "
                 "for 0d Hamiltonians")
+    require_hermitian(h,"the charge response function")
     hk = h.get_hk_gen() # get generator
     m = hk(0) # get Hamiltonian
     esh,ws = algebra.eigh(m)
@@ -112,7 +115,10 @@ def chargechi_row(h,i=0,es=np.linspace(-3.0,3.0,100),delta=1e-6,temp=1e-7):
 
 def chargechi_reciprocal(h,i=None,
         es=np.linspace(-4.,4.,200),delta=1e-3,write=None,**kwargs):
-    """Return the charge susceptibility in reciprocal space"""
+    """Return the charge susceptibility in reciprocal space: the response
+    of the density of every site to the density of the site i (the
+    central one when None), all the orbitals of a site summed (both spins
+    of a spinful Hamiltonian), Fourier transformed along x"""
     write = filewrite.resolve(write,True) # the call, else the global switch
     if h.dimensionality!=0:
         raise ValueError("the reciprocal-space charge susceptibility is only "
@@ -121,14 +127,22 @@ def chargechi_reciprocal(h,i=None,
     # the correlators of the site i with every site; i was resolved and
     # then not passed, so this was the row of site 0 whatever i was. The
     # interpolation that followed evaluated on the points it was built
-    # on, a no-op, and is gone. The transform runs along x, so the sites
-    # are put in the order of their x coordinate first (a chain whose
-    # sites are already in that order is unchanged), keeping the orbitals
-    # of each site together; it assumes evenly spaced sites, as in a chain
-    cs = chargechi_row(h,i=i,es=es,delta=delta,**kwargs)
-    norb = len(cs)//len(h.geometry.r) # orbitals per site
+    # on, a no-op, and is gone. i is a site, and chargechi_row takes an
+    # orbital, so the rows of the orbitals of site i are summed, and so
+    # are the orbitals of every other site: a spinful chain used the site
+    # index as an orbital one, and transformed over its 2N orbitals as if
+    # they were 2N positions. The transform runs along x, so the sites are
+    # put in the order of their x coordinate first (a chain whose sites
+    # are already in that order is unchanged); it assumes evenly spaced
+    # sites, as in a chain
+    nsite = len(h.geometry.r)
+    norb = h.intra.shape[0]//nsite # orbitals per site
+    cs = 0.
+    for o in range(norb): # the density of site i, every orbital of it
+        cs = cs + chargechi_row(h,i=norb*i+o,es=es,delta=delta,**kwargs)
+    cs = cs.reshape(nsite,norb,-1).sum(axis=1) # the density of every site
     sites = np.argsort(h.geometry.r[:,0],kind="stable")
-    cs = cs[(norb*sites[:,None] + np.arange(norb)[None,:]).reshape(-1)]
+    cs = cs[sites]
     freq = np.fft.fftfreq(len(cs[:,0])) # get the frequencies
     # perform the fourier transform
     fcs = np.array([np.fft.fft(ic) for ic in cs.T])
@@ -151,13 +165,6 @@ def chiAB_trace(h,**kwargs):
     return chiAB(h,mode="trace",**kwargs)
 
 
-
-
-def chiABmap(h,energies=np.linspace(-3.0,3.0,100),nq=30,
-                qpath=None,**kwargs):
-    """Return the map for the response function"""
-    if qpath is None: qpath = h.geometry.get_default_kpath(nk=nq)
-    return None
 
 
 # accelerated function to compute AB response
@@ -193,8 +200,20 @@ from .chitk.rpa import rpa_kernel_poles
 def transverse_spinchi(h,**kwargs):
     """Transverse spin response with the interaction's pair index kept, so
     a neighbour-shell density-density interaction is carried properly.
-    See chitk.pairchi"""
+    See chitk.pairchi. As the other dressed responses, it takes the
+    ensemble of the mean-field loop of h: for a loop that held its
+    filling the number of electrons is held at q=0 and in a 0D
+    Hamiltonian (fixed_number of chitk.pairchi.pair_chi_rpa, which a
+    value given in the call overrides). The function returns the tensor
+    of the three spin components. For a collinear state the transverse
+    blocks do not change, since a transverse field does not move the
+    charge, and the zz block changes as the one of get_spinchi_full
+    (by 3.7e-2 at q=0 of a doped ferromagnetic chain)"""
     from .chitk.pairchi import pair_chi_rpa
+    from .chitk import channelchi
+    if "fixed_number" not in kwargs: # the ensemble of the loop
+        kwargs = dict(kwargs,fixed_number=channelchi.holds_number(h)
+                and channelchi.is_uniform(h,kwargs.get("q",None)))
     return pair_chi_rpa(h,**kwargs)
 
 

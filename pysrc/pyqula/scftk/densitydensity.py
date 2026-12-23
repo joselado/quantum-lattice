@@ -134,11 +134,18 @@ def number_of_sites(h):
     return n//2 if h.has_spin else n
 
 
-def diff_mf(mf0,mf,nsites):
-    """Difference mean fields, summed over the directions. A dense matrix
+def diff_mf(mf0,mf,nsites,per_site=False):
+    """Difference mean fields, summed over the directions that either of
+    them holds. A direction that one does not hold is zero in it, as the
+    bonds are in a guess that is one onsite matrix. A dense matrix
     is measured by the modulus of its change summed over its entries and
     divided by nsites, the number of sites, and a sparse one by the mean
-    over the entries the two mean fields hold. When the mean field holds a
+    over the entries the two mean fields hold. per_site=True measures a
+    sparse one as a dense one, the summed modulus over nsites: an entry
+    that is not stored is zero, so it is the same number as for the dense
+    matrices, and a loop that only changes its storage keeps the meaning
+    of its tolerance (the exact loop of scftk.spinspin above
+    limits.sparse_mean_field_dimension). When the mean field holds a
     fixed number of entries per site, as a short-range interaction gives,
     both stay finite as the system grows (a change on every one of the
     N^2 entries, as a random guess or an all-pairs Vr has, reads N times
@@ -151,10 +158,11 @@ def diff_mf(mf0,mf,nsites):
     orbitals read 1e-5"""
     from scipy.sparse import issparse
     out = 0.0 # initialize
-    for key in mf: # loop
-        if key not in mf0: d, held = mf[key], [mf[key]]
-        else: d, held = mf0[key] - mf[key], [mf0[key], mf[key]]
-        if all(issparse(m) for m in held):
+    for key in list(mf)+[k for k in mf0 if k not in mf]: # every direction
+        held = [m[key] for m in (mf0,mf) if key in m] # one or both
+        d = held[0] - held[1] if len(held)==2 else held[0]
+        if per_site and issparse(d): out += abs(d).sum()/nsites
+        elif all(issparse(m) for m in held):
             stored = abs(held[0])
             for m in held[1:]: stored = stored + abs(m) # either one holds
             out += abs(d).sum()/max(1, stored.nnz)
@@ -607,6 +615,71 @@ def get_dc_energy(v,dm,non_hermitian=False):
     return out.real
 
 
+def _contract(a,b):
+    """sum_ij a_ij b_ij, for dense or scipy-sparse a and b"""
+    from scipy.sparse import issparse
+    if issparse(a): return a.multiply(b).sum()
+    if issparse(b): return b.multiply(a).sum()
+    return np.sum(np.asarray(a)*np.asarray(b))
+
+
+def get_dc_energy_mf(mf,dm,has_eh=False):
+    """Double counting of the mean field mf that the loop used, -<MF>/2,
+    with <MF> = sum_d sum_ij mf[d]_ij dm[d]_ij and dm[d]_ij =
+    <c^dag_i c_j> as h.get_density_matrix gives it.
+
+    The mean field is linear in the density matrix and is the derivative
+    of the interaction energy of the decoupling it comes from, so its
+    expectation value counts that energy twice, and the band energy minus
+    half of it is the energy of the decoupling. This holds for whatever
+    part of the decoupling the loop kept (compute_cross, compute_dd,
+    compute_normal, compute_anomalous) and for a named constraint, a
+    projection on channels that the decoupling does not mix, so that the
+    projected mean field is the derivative of the interaction energy of
+    the projected density matrix. no_net_moment does not commute with the
+    decoupling when the onsite exchange coupling is not the same on every
+    site: a U that changes from site to site, or an exchange J whose sum
+    over the neighbours changes from site to site (an open chain or a
+    flake). So the loops also remove the net moment from the density
+    matrix before they build the mean field (mfconstrains.dm_projection),
+    and the mean field is the derivative of the interaction energy of the
+    projected density matrix in that case too. Before, only the mean field
+    was projected, the converged state was the stationary point of no
+    functional, and this energy failed Hellmann-Feynman by 1.9e-3 for a U
+    that changes from site to site on a 6-site chain in a Zeeman field of
+    1, and by 5.8e-4 for U=2 with J1=0.4 on an open 6-site chain with a
+    Rashba coupling of 0.3 and an exchange field (0.2,0.1,0.6), at filling
+    5/12. Now the two miss by 1e-10 and 5e-9, the size of the finite
+    difference. For
+    the full decoupling it equals get_dc_energy (plus
+    superscf.get_dc_energy_anomalous for a Nambu dm).
+
+    For a Nambu (has_eh) dm the normal part is read from the electron
+    block and the pairing part from the (0,1) block, as get_dc_energy and
+    superscf.get_dc_energy_anomalous read them: the hole block holds the
+    same normal part again and the (1,0) block the complex conjugate of
+    the (0,1) one. For the biorthogonal density matrix of a non-Hermitian
+    Hamiltonian <MF> is complex, and its real part is taken, as
+    get_dc_energy does. mf and dm can be dense or scipy-sparse; an entry
+    or a direction the density matrix does not hold counts as zero, so a
+    sparse density matrix has to hold every entry the mean field has,
+    which the loops that compute only the entries the decoupling reads
+    do."""
+    if has_eh: from ..superconductivity import get_eh_sector
+    out = 0.0
+    for d in mf: # loop over directions
+        r = dm.get(tuple(d),None)
+        if r is None: continue # no density matrix in this direction
+        m = mf[d]
+        if has_eh:
+            out += _contract(get_eh_sector(m,i=0,j=0),
+                    get_eh_sector(r,i=0,j=0)) # normal part
+            out += _contract(get_eh_sector(m,i=0,j=1),
+                    get_eh_sector(r,i=0,j=1)) # pairing part
+        else: out += _contract(m,r)
+    return -np.real(out)/2.
+
+
 
 from .mfconstrains import obj2mf
 
@@ -647,11 +720,12 @@ def generic_densitydensity(h0,mf=None,mix=None,v=None,nk=8,solver="plain",
         T=1e-7, # temperature
         integration="ed", # one of get_integration_names()
         tolerance=1e-6, # qtci-only: crossinterpolate2 convergence tolerance
-        callback_h=None,fermi_level=None,write=None,**kwargs):
+        callback_h=None,fermi_level=None,dm_and_fermi=None,write=None,
+        project_dm=None,**kwargs):
     """Perform the SCF mean field
 
     mix: the linear-mixing factor. solver="plain" and solver="linear"
-    (scipy's linearmixing, the same step) mix with it (0.3 when not
+    (scipy's linearmixing, the same step) mix with it (0.6 when not
     given), and solver="broyden_mixing" uses it as the mixing factor
     of its linear warm-up phase (broyden_mixing_solve's lam, whose own
     default applies when not given). The other scipy solvers ("krylov",
@@ -672,7 +746,19 @@ def generic_densitydensity(h0,mf=None,mix=None,v=None,nk=8,solver="plain",
     together with the change of the mean field; the other solvers take x
     as the last entry of their vector, so their fixed point has the step
     at rest, and call fermi_level.step(x,dm,adaptive=False), a step that
-    depends on x and dm alone, since they fit a model of that map."""
+    depends on x and dm alone, since they fit a model of that map.
+
+    dm_and_fermi: None, or a function of (h,v) that gives the density
+    matrix and the Fermi level of h from one diagonalization, see
+    densitydensity. The Hamiltonian of the iteration is then shifted by
+    that Fermi level after the density matrix, which is the same as
+    shifting it before, since a constant shift moves the eigenvalues and
+    keeps the eigenvectors.
+
+    project_dm: None, or the projection of the density matrix that goes
+    with the constraints of the caller (mfconstrains.dm_projection),
+    applied to the density matrix before the mean field is built from it,
+    and only there: scf.dm stays the density matrix of the Hamiltonian."""
     integration = keywords.canonical(integration,dm_integrations) # any case
     maxerror = tol # the convergence threshold of the loop
     write = filewrite.resolve(write,True) # the call, else the global switch
@@ -684,6 +770,8 @@ def generic_densitydensity(h0,mf=None,mix=None,v=None,nk=8,solver="plain",
     h1.nk = nk # store the number of kpoints
     h1.temperature = T # and the smearing, which observables read it at
     h1.filling = h1.filling_nk = None # set by the caller at a held filling
+    h1.holds_filling = None # set by the caller too, which knows mu
+    h1.integration = integration # how the density matrix is summed
     if mf is None: # no mean field given
         if load_mf: mf = load_cached_mf(h0) # MF.pkl, if it fits
         if mf is None: mf = random_hermitian_guess(v,h1.intra.shape)
@@ -695,6 +783,12 @@ def generic_densitydensity(h0,mf=None,mix=None,v=None,nk=8,solver="plain",
     ii = 0
     fs.rmfile(stop_file) # remove stop file
     hop0 = hamiltonian2dict(h1) # create dictionary
+    # the projection of the density matrix takes the mean over every site,
+    # and "qtci" computes only the entries the mean field reads; the other
+    # backends compute the onsite block of every site anyway
+    qtci_onsite = dict()
+    if project_dm is not None and integration=="qtci":
+        qtci_onsite = dict(onsite_blocks=True)
     def f(mf,x=0.,h=h1):
       """Function to minimize; x is the unknown of fermi_level"""
 #      print("Iteration #",ii) # Iteration
@@ -719,15 +813,25 @@ def generic_densitydensity(h0,mf=None,mix=None,v=None,nk=8,solver="plain",
           h = callback_h(h) # callback for the Hamiltonian
       if fermi_level is not None: h = fermi_level.shift(h,x)
       t0 = time.perf_counter() # time
-      # get_dm itself decides which kwargs (e.g. tolerance) are safe to
-      # forward to which backend, so this call never needs to know that
-      dm = get_dm(h,v,nk=nk,T=T,integration=integration,tolerance=tolerance,
-              shell=getattr(fermi_level,"shell",None)) # see BdGFermiLevel
+      if dm_and_fermi is not None: # one diagonalization for both
+          dm,fermi = dm_and_fermi(h,v)
+          if verbose>1: print("Fermi energy",fermi)
+          h.fermi = fermi
+          h.shift_fermi(-fermi) # the Hamiltonian at its Fermi level
+      else:
+          # get_dm itself decides which kwargs (e.g. tolerance) are safe
+          # to forward to which backend, so this call never needs to know
+          dm = get_dm(h,v,nk=nk,T=T,integration=integration,
+                  tolerance=tolerance,
+                  shell=getattr(fermi_level,"shell",None),
+                  **qtci_onsite) # see BdGFermiLevel
       if callback_dm is not None:
           dm = callback_dm(dm) # callback for the density matrix
       t1 = time.perf_counter() # time
-      # return the mean field
-      mf = get_mf(v,dm,compute_cross=compute_cross,compute_dd=compute_dd,
+      # return the mean field, of the projected density matrix if the
+      # constraints ask for it (mfconstrains.dm_projection)
+      dm_mf = dm if project_dm is None else project_dm(dm)
+      mf = get_mf(v,dm_mf,compute_cross=compute_cross,compute_dd=compute_dd,
               has_eh=h0.has_eh,compute_anomalous=compute_anomalous,
               compute_normal=compute_normal,non_hermitian=h0.non_hermitian)
       if callback_mf is not None:
@@ -756,7 +860,7 @@ def generic_densitydensity(h0,mf=None,mix=None,v=None,nk=8,solver="plain",
                   fermi_level.charge_miss(maxerror))
       return scf
     if solver=="plain":
-      if mix is None: mix = 0.3 # default linear mixing
+      if mix is None: mix = 0.6 # default linear mixing, see mean_field_survey.md
       do_scf = True
       ite = 0 # start counter
       nsites = number_of_sites(h1) # the check is per site
@@ -875,7 +979,7 @@ def generic_densitydensity(h0,mf=None,mix=None,v=None,nk=8,solver="plain",
                 # the fixed point and the error grew until it overflowed.
                 # alpha=-mix makes the step x + mix*(g(x)-x), the plain loop
                 from scipy.optimize import linearmixing
-                if mix is None: mix = 0.3 # as the plain loop
+                if mix is None: mix = 0.6 # as the plain loop
                 x = run_scipy(linearmixing,fsol,x0,alpha=-mix)
             elif solver=="broyden_mixing":
                 # regularized, limited-memory multisecant Broyden mixing
@@ -1011,9 +1115,25 @@ def densitydensity(h,filling=0.5,fermi=None,verbose=0,use_jax=False,**kwargs):
         from ..spectrum import bdg_start # clamped to a fraction, see there
         fermi_level = BdGFermiLevel(h,filling,search,T=T,
                 start=lambda hh,f: bdg_start(search(hh,f),hh,f,nk=hh.nk,T=T))
+    # a normal Hamiltonian at a filling, with the density matrix of
+    # exact diagonalization: the eigenvalues that give the density matrix
+    # give the Fermi level too, so each iteration diagonalizes once and not
+    # twice (the search, then the density matrix of the shifted h). The
+    # spinful loop does the same, see scftk.spinspin
+    dm_and_fermi = None
+    if (mu is None and not h.has_eh and integration=="ed"
+            and isinstance(kwargs.get("v",None),dict)):
+        from ..densitymatrix import full_dm_accumulate_sparse_with_fermi
+        def dm_and_fermi(h,v):
+            ds = [(0,0,0)] + [d for d in v if tuple(d)!=(0,0,0)]
+            pairs = dm_sparse_pairs(v,ds,h.intra.shape[0],
+                    has_spin=h.has_spin)
+            return full_dm_accumulate_sparse_with_fermi(h,pairs,filling,
+                    nk=h.nk,delta=T,search_T=T)
     def callback_h(h):
         """Set the filling"""
         if fermi_level is not None: pass # shifted by fermi_level instead
+        elif dm_and_fermi is not None: pass # shifted after its density matrix
         elif mu is None:
           fermi = search(h,filling)
           if verbose>1: print("Fermi energy",fermi)
@@ -1022,7 +1142,7 @@ def densitydensity(h,filling=0.5,fermi=None,verbose=0,use_jax=False,**kwargs):
         else: h.shift_fermi(-mu) # shift by mu
         return h
     scf = generic_densitydensity(h,callback_h=callback_h,verbose=verbose,
-            fermi_level=fermi_level,**kwargs)
+            fermi_level=fermi_level,dm_and_fermi=dm_and_fermi,**kwargs)
     if fermi_level is not None: # the charge of the paired state, N-N0
         scf.charge_error = fermi_level.error
         scf.fermi_held = fermi_level.held # what held its offset, if any
@@ -1036,12 +1156,21 @@ def densitydensity(h,filling=0.5,fermi=None,verbose=0,use_jax=False,**kwargs):
     # loop; only for the paths that actually went sparse (a dense recompute
     # would defeat the point of any other integrator)
     ds = [(0,0,0)] + [d for d in scf.v if d!=(0,0,0)] # every direction
-    if mu is None and not h.has_eh and T is not None and T>0.:
+    # whether the loop held one filling or ran at a given chemical
+    # potential, for the dressed responses (chitk.channelchi.holds_number);
+    # with or without Nambu, and at T=0 too
+    h.holds_filling = None if np.ndim(filling)>0 else (mu is None)
+    from .superscf import record_loop_state
+    record_loop_state(h,scf.tol) # a condensate or not, an energy cut or not
+    if mu is None and not h.has_eh and T is not None and \
+            (T>0. or integration!="ed"):
         # the filling the loop held, read back by the readouts
         # (temperaturetk.occupations), before scf.dm so that scf.dm is what
-        # h.get_density_matrix gives. A loop at T=0 rounds the count, so it
-        # did not hold a fraction and keeps no filling
+        # h.get_density_matrix gives. A loop of "ed" at T=0 rounds the
+        # count, so it did not hold a fraction and keeps no filling
         h.filling,h.filling_nk = filling,h.nk
+    if integration=="qtci": # for the readouts too, as the filling
+        h.integration_tolerance = kwargs.get("tolerance",1e-6)
     if integration=="ed" and not h.has_eh:
         scf.dm = h.get_density_matrix(ds=ds,nk=h.nk,T=T)
     elif integration=="qtci":
@@ -1064,18 +1193,6 @@ def densitydensity(h,filling=0.5,fermi=None,verbose=0,use_jax=False,**kwargs):
         check_charge(scf, fermi_level.cause(kwargs.get("tol",1e-5)),
                 fermi_level.held_message())
     else: check_charge(scf)
-    # get_dc_energy assumes dm's shape matches v's, which is never
-    # Nambu-doubled even when h (hence scf.dm) is BdG -- so the electron
-    # sector must be extracted from scf.dm first for a BdG h, or this
-    # silently reads the wrong entries (mixing electron and hole rows/cols
-    # of the reordered Nambu matrix), giving a total energy that is not
-    # even consistent between a primitive cell and a supercell of the same
-    # system (caught via that exact check)
-    dm_dc = scf.dm
-    if h.has_eh:
-        from .. import superconductivity
-        dm_dc = {key: superconductivity.get_eh_sector(m,i=0,j=0)
-                for (key,m) in scf.dm.items()}
     # the band energy of h, which is shifted by its Fermi level, so this is
     # the expectation value of H - mu N
     if integration=="qtci":
@@ -1121,14 +1238,16 @@ def densitydensity(h,filling=0.5,fermi=None,verbose=0,use_jax=False,**kwargs):
         # was Omega + mu N0 rather than <H> (future_development/
         # tetrahedron_density_matrix.md)
         etot += h.fermi*electron_dimension(h)*filling
-    etot += get_dc_energy(scf.v,dm_dc,non_hermitian=h.non_hermitian) # add the double counting energy
-    if h.has_eh and kwargs.get("compute_anomalous",True):
-        # the pairing part of the interaction energy, which the band
-        # energy also counts twice (see get_dc_energy_anomalous)
-        from .superscf import get_dc_energy_anomalous
-        mf = get_mf(scf.v,scf.dm,has_eh=True)
-        etot += get_dc_energy_anomalous(mf,scf.dm)
-    etot = etot.real
+    # the double counting of the mean field the loop used, after
+    # compute_cross, compute_dd, compute_normal, compute_anomalous and the
+    # constraints, normal and pairing parts (get_dc_energy_mf). Before,
+    # this was the double counting of the full decoupling of the density
+    # matrix, which put the energy off by the term a flag switched off
+    # (7.08 for compute_dd=False on a 6-site chain), and by 2 E_c - <H>
+    # with a constraint that removes what h0 keeps (0.43 for no_magnetism
+    # in a Zeeman field of 0.5)
+    etot += get_dc_energy_mf(scf.mf,scf.dm,has_eh=h.has_eh)
+    etot = np.real(etot)
     scf.total_energy = etot
     if fermi_level is not None: # the shift of the chemical potential of a
         fermi_level.shell.move_fermi(h) # filled shell, after the energy
@@ -1160,14 +1279,16 @@ def hubbard(h,U=1.0,constraints=[],**kwargs):
     v = dict() # dictionary
     v[(0,0,0)] = zero 
     callback_mf = None
+    from . import mfconstrains
     if constraints:
-        from . import mfconstrains
         def callback_mf(mf):
             """Put the constraints in the mean field if necessary"""
             mf = mfconstrains.enforce_constrains(mf,h,constraints)
             return mf
     if h.has_spin:
-      return densitydensity(h,v=v,callback_mf=callback_mf,**kwargs)
+      # and the projection of the density matrix that no_net_moment needs
+      return densitydensity(h,v=v,callback_mf=callback_mf,
+              project_dm=mfconstrains.dm_projection(h,constraints),**kwargs)
     else:
       return densitydensity(h,v=v,compute_cross=False,
               callback_mf=callback_mf,**kwargs)
@@ -1245,6 +1366,12 @@ def Vinteraction(h,V1=0.0,V2=0.0,V3=0.0,U=0.0,
       keeps every pair of a finite (0d) system and means 5.0 for a
       periodic one, see specialhopping.distance_cut_interaction
 
+    The loop converges to the stationary point of the mean-field energy
+    that its initial guess mf leads to, which may be a symmetric saddle
+    when the guess keeps a symmetry; a state that breaks a symmetry needs
+    a guess that breaks it, see VJinteraction. mf=None starts from a
+    random Hermitian guess, which breaks the symmetries inside the cell.
+
     NOT the default engine behind Hamiltonian.get_mean_field_hamiltonian
     any more -- that now calls VJinteraction (scftk/spinspin.py),
     a superset that also supports J1/J2/J3/J1x/J1y/J1z exchange in the same
@@ -1315,13 +1442,15 @@ def Vinteraction(h,V1=0.0,V2=0.0,V3=0.0,U=0.0,
             v[(0,0,0)][2*i+1,2*i] += U[i]/2. # add
     # Now put the constraints if necessary
     callback_mf = None
+    from . import mfconstrains
     if constraints:
-        from . import mfconstrains
         def callback_mf(mf):
             """Put the constraints in the mean field if necessary"""
             mf = mfconstrains.enforce_constrains(mf,h,constraints)
             return mf
-    return densitydensity(h,v=v,callback_mf=callback_mf,**kwargs)
+    # and the projection of the density matrix that no_net_moment needs
+    return densitydensity(h,v=v,callback_mf=callback_mf,
+            project_dm=mfconstrains.dm_projection(h,constraints),**kwargs)
 
 
 

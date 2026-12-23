@@ -23,11 +23,21 @@ def _interaction_matrices(H):
 def _is_site_local(H,tol=1e-12):
     """True if every interaction H carries couples each site only to
     itself: nonzero only in the same-site 2x2 spin blocks of the (0,0,0)
-    matrix. That is the only case the site-basis vertex can carry; it is
-    exact there for the transverse response, and the longitudinal one
-    misses only the coupling of Sz to charge fluctuations, which a
-    spin-only vertex has no channel for (2e-5 on a half-filled Neel
-    Hubbard chain). A coupling between two different sites, in the same
+    matrix. That is the only case a vertex with one index per site can
+    carry, and it is exact there when the charge and the spin are dressed
+    together (chitk.channelchi), which the public entry points do. A
+    vertex of the spin alone is exact for the transverse response of a
+    collinear state only. The longitudinal one then misses the coupling
+    of Sz to the charge. That coupling vanishes with particle-hole
+    symmetry for a q on the k-mesh (1e-14 of the largest entry on a
+    half-filled Neel Hubbard chain; for a q off the mesh the k-sum breaks
+    the symmetry, 0.29 at nk=20 and 1e-6 at nk=200 for q=1/3) and is of
+    the size of the answer in a magnetized metal: on a ferromagnetic chain
+    (U=4,
+    onsite 1.0, T=0.1) the spin vertex alone gives zz = -0.100014 where
+    the derivative of the mean-field loop is -0.076808, which the four
+    channels and the pair basis (chitk.pairchi.pair_chi_rpa) give. A
+    coupling between two different sites, in the same
     cell or not, density-density or exchange, has a Fock rung on the
     electron-hole PAIR index that a site-separable vertex has no place
     for, and the lattice-vector keys alone do not say whether one is
@@ -71,9 +81,11 @@ def _use_pair_basis(H):
 def _site_route_kwargs(H,kwargs):
     """The keyword arguments of the site-basis RPA of H, with T=None read
     as the temperature of the mean-field loop of H (h.temperature,
-    temperaturetk.defaults.mean_field_temperature), as on the pair basis.
+    temperaturetk.defaults.mean_field_temperature) and nk=None as the
+    k-mesh of that loop (h.nk), as on the pair basis. An nk given that is
+    not the mesh of the loop raises ValueError (chitk.channelchi.loop_nk).
     Without a loop T stays None, which chitk.chiAB.chiAB_q reads as
-    T=delta. The Goldstone zero of 1 - U chi0 at q=0 is exact only with
+    T=delta, and nk stays the default of the routine. The Goldstone zero of 1 - U chi0 at q=0 is exact only with
     the occupations the loop was converged with: on a ferromagnetic
     square-lattice Hubbard metal (U=8, filling 0.2, nk=30, loop at T=1e-7)
     its residual is 3.3 delta at the temperature of the loop, and stays at
@@ -81,6 +93,8 @@ def _site_route_kwargs(H,kwargs):
     between the two occupations. A Hamiltonian marked H.site_spin_vertex=True (the
     bond-only spinon saddle, see _use_pair_basis) keeps T=delta: its loop
     has no magnetic channel, so no Goldstone zero ties the bubble to it.
+    Its nk=None is the mesh of the loop, and another nk is kept
+    (chitk.channelchi.default_loop_mesh_kwargs).
 
     A loop that held a filling between two whole numbers of states left a
     level partly filled. Its occupations are then those of the loop
@@ -89,7 +103,11 @@ def _site_route_kwargs(H,kwargs):
     of H: on a 6-site island at filling 0.3 and T=1e-7 a global spin
     rotation moved the summed trace of the dressed response by 1e-6 to
     3e-5 of 107, and a shift of H by 1e-13 by 1e-3."""
-    if getattr(H,"site_spin_vertex",False): return kwargs
+    if getattr(H,"site_spin_vertex",False):
+        from .channelchi import default_loop_mesh_kwargs
+        return default_loop_mesh_kwargs(H,kwargs) # another nk is kept
+    from .channelchi import loop_mesh_kwargs
+    kwargs = loop_mesh_kwargs(H,kwargs) # the k-mesh of the loop
     T = mean_field_temperature(H,kwargs.get("T",None),None)
     if T is None: return kwargs # chiAB_q reads it as T=delta
     out = dict(kwargs,T=T)
@@ -104,16 +122,20 @@ _PAIR_ROUTE_KWARGS = ("energies","delta","nk","T","q","imode","ij_mode",
                       "chi_prec","integration")
 
 
-def _pair_route_kwargs(H,kwargs,also=()):
+def _pair_route_kwargs(H,kwargs,also=(),emin=-3.0):
     """Translate the keyword arguments of the site-basis response into the
     pair-basis ones, keeping the site-basis defaults (chitk.chiAB.chiAB_q:
     energies from -3 to 3, delta=0.1, nk=60), except the temperature,
     which is that of the mean-field loop of H when there is one (h.temperature,
-    temperaturetk.defaults.mean_field_temperature) and delta otherwise
-    so that the same call means the same response on either route. also
+    temperaturetk.defaults.mean_field_temperature) and delta otherwise,
+    and the k-mesh, which is that of the loop when there is one (h.nk,
+    chitk.channelchi.loop_nk, which refuses another nk), so that the same
+    call means the same response on either route. also
     names the keywords the caller takes itself (channel, for the pole
     search of magnon_bands), which are accepted and listed but not
-    returned."""
+    returned. emin is where the default energies start: -3 for a response
+    function, and 0 for the pole search of magnon_bands, which reads its
+    channel at positive frequency (chitk.pairchi.pair_rpa_poles)."""
     accepted = list(_PAIR_ROUTE_KWARGS) + list(also)
     unknown = sorted(set(kwargs) - set(accepted))
     if len(unknown)>0:
@@ -139,8 +161,11 @@ def _pair_route_kwargs(H,kwargs,also=()):
             "handle the Nambu basis")
     delta = kwargs.get("delta",0.1)
     T = kwargs.get("T",None)
-    return dict(energies=kwargs.get("energies",np.linspace(-3.0,3.0,100)),
-                delta=delta,nk=kwargs.get("nk",60),
+    from .channelchi import loop_nk
+    return dict(energies=kwargs.get("energies",np.linspace(emin,3.0,100)),
+                # the k-mesh of the loop, the one the state is
+                # self-consistent on
+                delta=delta,nk=loop_nk(H,kwargs.get("nk",None),60),
                 # the temperature of the loop when H is a converged mean
                 # field, so the Goldstone zero of the ladder is exact;
                 # T=delta, as the site basis, otherwise
@@ -159,13 +184,28 @@ def _pair_route_response(H,ops,opsB,**kwargs):
     points of the k-mesh, i.e. the local one. Each q is dressed on its own
     before the average, which is the RPA of the local response; the site
     basis does the same (chitk.rpa._local_rpa_response), and where its
-    vertex is exact the two local responses agree to 3e-13."""
-    from .pairchi import pair_chi_rpa
+    vertex is exact the two local responses agree to 3e-13.
+
+    The ensemble is the one of the loop, as on the site basis: for a loop
+    that held its filling the number of electrons is held at the uniform
+    point (pair_chi_rpa with fixed_number)."""
+    from . import pairchi, channelchi
     kw = _pair_route_kwargs(H,kwargs)
+    # a loop that held its filling: the number of electrons is held at the
+    # uniform point, as on the site basis (channelchi.fixed_number)
+    held = channelchi.holds_number(H)
+    def pair_chi_rpa(H,q=None,**kws):
+        return pairchi.pair_chi_rpa(H,q=q,fixed_number=held
+                and channelchi.is_uniform(H,q),**kws)
     q = kwargs.get("q",None)
     if q is not None:
         return pair_chi_rpa(H,q=q,ops=ops,opsB=opsB,**kw)
     qs = H.geometry.get_kmesh(nk=kw["nk"])
+    # one diagonalization of the mesh for every q, all of them on the mesh
+    from .gridchi import scalar_nk, cache_fits
+    if cache_fits(H,kw["nk"]) and not gpu.get_gpu(): # within the budget
+        from .simplexchi import MeshEigen
+        kw = dict(kw,eigen=MeshEigen(H,scalar_nk(kw["nk"])))
     chis = [pair_chi_rpa(H,q=qi,ops=ops,opsB=opsB,**kw)[1] for qi in qs]
     return np.array(kw["energies"],dtype=np.float64),np.mean(chis,axis=0)
 
@@ -255,7 +295,7 @@ def spinchi_ladder(H,v=[0.,0.,1.],RPA=True,**kwargs):
         return _pair_route_response(H,[spin_p],[spin_p.T],**kwargs)
     if RPA: # RPA mode
         U = _transverse_spin_K(H) # per-channel vertex, if the SCF kept one
-        if U is not None: # dressed at the T of the mean-field loop
+        if U is not None: # dressed at the T and the mesh of the loop
             return chi_AB_RPA(H,A=sp,B=sm,V=U,**_site_route_kwargs(H,kwargs))
         _require_onsite_only_V(H) # raises for non-onsite H.V, see docstring
         U = H.V # get the interaction
@@ -269,8 +309,8 @@ def spinchi_ladder(H,v=[0.,0.,1.],RPA=True,**kwargs):
             # transforming a single q-summed matrix.
             U = {d: V2K_matrix(m) for d,m in U.items()}
     else: U = None # no RPA
-    # the dressed response takes the T of the mean-field loop, the bare
-    # one keeps T=delta
+    # the dressed response takes the T and the k-mesh of the mean-field
+    # loop, the bare one keeps T=delta and the default nk
     if U is not None: kwargs = _site_route_kwargs(H,kwargs)
     return chi_AB_RPA(H,A=sp,B=sm,V=U,**kwargs) # RPA interacting response
 
@@ -501,32 +541,93 @@ def _full_spin_U(H):
 
 
 def _full_spin_operators(H):
-    """Return the (Sx,Sy,Sz)/2 operators used by spinchi_full/magnon_bands,
-    projected onto the electron subspace for Nambu Hamiltonians."""
+    """Return the (Sx,Sy,Sz)/2 operators used by spinchi_full/magnon_bands.
+
+    For a Nambu Hamiltonian they are the operators on the whole Nambu
+    space, sigma/2 on the electron block and on the hole block alike, and
+    chitk.chiAB.chiAB_q halves the Lindhard sum over every BdG state, so
+    the bare response is the physical one before the RPA dressing. A
+    projection on the electrons does not commute with the BdG Hamiltonian
+    and gave a gapped singlet superconductor a finite static spin
+    susceptibility far below the gap, where the Yosida value is zero.
+
+    These three operators alone give the bare response. The dressed
+    response of an onsite interaction takes them together with the charge,
+    and with the pairing of a Nambu Hamiltonian, see chitk.channelchi."""
     sx = H.get_operator("sx") # spin operator, eigen +-1
     sy = H.get_operator("sy") # spin operator, eigen +-1
     sz = H.get_operator("sz") # spin operator, eigen +-1
-    # this is technically not correct, as it will ignore e-h components
-    # of the response. Nevertheless, it can be good enough as starting
-    # point
-    if H.has_eh: # for Nambu basis, quick workaround
-        el = H.get_operator("electron")
-        sx = sx@el
-        sy = sy@el
-        sz = sz@el
     return [sx/2.,sy/2.,sz/2.] # pauli matrices, with eigen +-1/2
 
 
 def spinchi_full(H,RPA=True,**kwargs):
-    """Return the spin response function"""
+    """Return the spin response function, (energies, one 3N x 3N matrix
+    of (Sx,Sy,Sz) on the N sites per energy).
+
+    With an onsite interaction recorded by the mean-field loop of H (a
+    Hubbard U) the dressed response is the spin block of the response of
+    the channels of that interaction, dressed together
+    (chitk.channelchi): the charge and the three spin components of every
+    site, and for a Nambu Hamiltonian the real and the imaginary part of
+    the onsite pairing too. The bare response mixes them: Sz with the
+    charge in any magnetized state away from particle-hole symmetry, and
+    with the pairing in a magnetized superconductor, the spin with the
+    pairing at finite q in a triplet one. The result is the derivative of
+    the mean-field loop, at the temperature and the occupations of the
+    loop and in its ensemble: a loop that held its filling
+    (h.holds_filling, the default of a mean-field calculation) gives at
+    q=0, and for a 0D Hamiltonian, the response with the number of
+    electrons held, and a loop at fermi= the one at fixed chemical
+    potential; at q != 0 the two are the same. See
+    chitk.channelchi.dressed_response for this, for the static point q=0,
+    w=0 of a superconductor and for the cost, 16/9 of the response of the spin alone for a
+    large cell and 4 times with Nambu. nk is the k-mesh of the loop when
+    it is not given, and another nk raises ValueError, since the zero
+    modes of the rotation of the spin and of the phase hold on that mesh
+    only (chitk.channelchi.loop_kwargs, loop_nk). A superconductor whose
+    loop did not sum over every state of the mesh (a loop of "triangle",
+    "qtci", "kpm" or an ultracell with a cut, which ended with a
+    condensate) raises NotImplementedError, as does integration="triangle"
+    of the call: the zero mode needs the sum over the mesh of the loop too
+    (chitk.channelchi.require_grid_sum). A normal state from any loop is
+    served.
+
+    RPA=False is the bare response, which reads nothing from the loop:
+    T=delta, the default nk, and the fixed chemical potential at every q.
+
+    Three cases keep the vertex of the spin alone
+    (chitk.channelchi.takes_channels): a Hamiltonian without Nambu spinor
+    that is the same for the two spins, where the charge decouples
+    exactly and the number is the same; the bond-only spinon saddle; and
+    an onsite part of the exchange channels (a Jr that does not vanish at
+    zero distance) on a normal state."""
     if RPA and _use_pair_basis(H): # an interaction between sites
         return _pair_route_response(H,_SPIN_OPS,_SPIN_OPS,**kwargs)
+    if RPA:
+        from . import channelchi # the charge, the spin and the pairing
+        v = _channel_interaction(H)
+        if v is not None: # at the T, the occupations and the k-mesh of
+            # the loop
+            return channelchi.dressed_response(H,v,"spin",
+                    **channelchi.loop_kwargs(H,kwargs))
     Ss = _full_spin_operators(H)
     U = _full_spin_U(H) if RPA else None
-    # the dressed response takes the T of the mean-field loop, the bare
-    # one keeps T=delta
+    # the dressed response takes the T and the k-mesh of the mean-field
+    # loop, the bare one keeps T=delta and the default nk
     if U is not None: kwargs = _site_route_kwargs(H,kwargs)
     return chi_ops_RPA(H,ops=Ss,V=U,**kwargs)
+
+
+def _channel_interaction(H):
+    """The recorded onsite interaction of H when its dressed spin response
+    is built in the channels of chitk.channelchi, else None, for the
+    vertex of the spin alone. A normal state whose interaction that vertex
+    cannot carry (an onsite part of the exchange channels) gives None, a
+    superconductor is refused there"""
+    from . import channelchi
+    if not channelchi.takes_channels(H): return None
+    return channelchi.recorded_interaction(H,
+            refuse=channelchi.is_superconducting(H))
 
 
 def _map_over_q(f,qpath,**kwargs):
@@ -544,6 +645,20 @@ def _map_over_q(f,qpath,**kwargs):
     return parallel.pcall(f,qpath) # CPU path, as before
 
 
+def _path_kwargs(H,kwargs):
+    """kwargs of a scan over a q-path of the site-basis response, with
+    eigen, one diagonalization of the k-mesh for the k side of every q
+    (chitk.gridchi.path_eigen), when the response takes it"""
+    from .chiAB import takes_mesh_eigen
+    from .gridchi import path_eigen
+    if kwargs.get("eigen",None) is not None: return kwargs
+    nk = kwargs.get("nk",60)
+    if not takes_mesh_eigen(H,nk,kwargs): return kwargs
+    eigen = path_eigen(H,nk)
+    if eigen is None: return kwargs
+    return dict(kwargs,eigen=eigen)
+
+
 def magnon_bands(H,qpath=None,nq=None,write=None,**kwargs):
     """Return the magnon bands: the poles of the full spin RPA kernel
     (the same Sx,Sy,Sz channel used by spinchi_full/get_iets_ldos), scanned
@@ -552,15 +667,25 @@ def magnon_bands(H,qpath=None,nq=None,write=None,**kwargs):
     itself.
 
     Requires a Hamiltonian with a mean-field interaction set (H.V), e.g.
-    the output of get_mean_field_hamiltonian. An interaction that couples
-    each site only to itself (a Hubbard U) uses the site-basis vertex,
-    which is exact there for the transverse response. One that couples
+    the output of get_mean_field_hamiltonian. For an interaction that
+    couples each site only to itself (a Hubbard U) the kernel is the one
+    of the charge and the spin of every site together, the kernel of
+    get_spinchi_full, and the zeros returned are those whose mode is
+    mostly spin (chitk.channelchi.kernel_poles); get_plasmon_bands
+    returns the others. A transverse magnon of a collinear state is a
+    zero of the spin kernel alone, as before. A longitudinal mode of a
+    magnetized state away from particle-hole symmetry moves the charge
+    too, and its frequency is not the one of the spin kernel alone. A
+    Hamiltonian that is the same for the two spins keeps the spin
+    kernel, which is exact there. One that couples
     different sites, density-density
     or exchange, is scanned with the pair-basis ladder instead
     (chitk.pairchi.magnon_bands_pair, see _use_pair_basis), with the
-    energies/delta/nk/T defaults of this function, and channel= is passed
+    delta/nk/T defaults of this function and 100 energies from 0 to 3,
+    and channel= is passed
     to its pole search (chitk.pairchi.pair_rpa_poles), with the names of
-    the TDHF magnons and "acoustic" by default.
+    the TDHF magnons and "acoustic" by default. The names hold at
+    positive frequency, which is why this grid starts at zero.
 
     Returns (qs,ws,gammas): qs is the integer index of the q-point along
     the path (the same convention used by get_bands for the k-axis),
@@ -569,8 +694,19 @@ def magnon_bands(H,qpath=None,nq=None,write=None,**kwargs):
     directly (see rpa.py's _poles_from_chi_matrix docstring). Different
     q-points can have different numbers of poles, so all three are
     returned as flat 1D arrays -- ready for a scatter-style dispersion
-    plot -- rather than a ragged per-q array."""
+    plot -- rather than a ragged per-q array.
+
+    The kernel of the scan is the one at a fixed chemical potential at
+    every q, q=0 included, also for a loop that held its filling
+    (chitk.channelchi.kernel_poles).
+
+    A superconducting Nambu Hamiltonian is refused
+    (chitk.channelchi.refuse_pole_scan): its collective modes are the
+    zeros of one kernel of the charge, the spin and the pairing, and which
+    of them this routine should return is not built."""
     from .rpa import rpa_kernel_poles_ops, build_ops_projectors
+    from . import channelchi
+    channelchi.refuse_pole_scan(H,"the scan of the magnon bands")
     if _use_pair_basis(H): # an interaction between sites
         from .pairchi import magnon_bands_pair
         if "q" in kwargs:
@@ -578,21 +714,27 @@ def magnon_bands(H,qpath=None,nq=None,write=None,**kwargs):
                              "nq rather than q")
         # channel selects the pairs of the pole search only, so it is
         # passed here and not returned by _pair_route_kwargs, which the
-        # response functions share
-        kw = _pair_route_kwargs(H,kwargs,also=("channel",))
+        # response functions share. The default grid starts at zero: below
+        # it a channel has minus the modes of the other one
+        kw = _pair_route_kwargs(H,kwargs,also=("channel",),emin=0.0)
         if "channel" in kwargs: kw["channel"] = kwargs["channel"]
         return magnon_bands_pair(H,qpath=qpath,nq=nq,write=write,**kw)
+    v = _channel_interaction(H)
+    if v is not None: # the kernel of the charge and the spin together
+        return channelchi.pole_bands(H,v,"spin",qpath=qpath,nq=nq,
+                write=write,**channelchi.loop_kwargs(H,kwargs))
     Ss = _full_spin_operators(H)
     U = _full_spin_U(H)
     if U is None: raise ValueError("Hamiltonian has no mean-field "
             "interaction (H.V); set one first, e.g. via "
             "get_mean_field_hamiltonian")
-    kwargs = _site_route_kwargs(H,kwargs) # T of the mean-field loop
+    kwargs = _site_route_kwargs(H,kwargs) # T and mesh of the loop
     # the operator/projector tensor is q-independent: build it once and
     # reuse it at every q-point instead of rebuilding it from Ss each time
     pAs,pBs = build_ops_projectors(H,Ss)
     from ..klist import get_qpath
     qpath = get_qpath(H.geometry,qpath,nq,write=write) # the q-path
+    kwargs = _path_kwargs(H,kwargs) # the bands at k, once for the path
     def f(q):
         return rpa_kernel_poles_ops(H,V=U,pAs=pAs,pBs=pBs,q=q,**kwargs)
     outs = _map_over_q(f,qpath,**kwargs) # compute the poles at every q
@@ -606,9 +748,29 @@ def magnon_bands(H,qpath=None,nq=None,write=None,**kwargs):
 
 
 
-def get_iets_ldos(H,nk=1,delta=1e-2,e=0.,**kwargs):
+def _iets_nk(H,nk,default,kwargs):
+    """The k-mesh of the IETS routines: the one of the mean-field loop for
+    a dressed response, RPA=True on a Hamiltonian that carries an
+    interaction (chitk.channelchi.loop_nk, which refuses another nk), the
+    same mesh by default for the dressed response of the spinon saddle,
+    which keeps another nk (chitk.channelchi.default_loop_mesh_kwargs),
+    and nk or default for the bare one"""
+    dressed = kwargs.get("RPA",True) and len(_interaction_matrices(H))>0
+    if dressed and getattr(H,"site_spin_vertex",False):
+        from .channelchi import default_loop_mesh_kwargs
+        nk = default_loop_mesh_kwargs(H,{"nk": nk}).get("nk",None)
+    elif dressed:
+        from .channelchi import loop_nk
+        return loop_nk(H,nk,default)
+    return default if nk is None else nk
+
+
+def get_iets_ldos(H,nk=None,delta=1e-2,e=0.,**kwargs):
     """Return the IETS local density of state by computing the full
-    spin response function"""
+    spin response function. nk is the k-mesh, by default the one of the
+    mean-field loop of H for the dressed response (RPA=True), and 1 for a
+    Hamiltonian from no loop"""
+    nk = _iets_nk(H,nk,1,kwargs)
     from ..checkclass import is_iterable
     if is_iterable(e): energies = np.array(e) # assume it is an array 
     else: energies = np.array([e]) # list with energies
@@ -634,8 +796,14 @@ def get_iets_ldos(H,nk=1,delta=1e-2,e=0.,**kwargs):
 
 def get_qdos_iets(H,energies=np.linspace(0.,1.,100),
                   qpath=None,nq=None,
-                  nk=10,delta=1e-2,write=None,**kwargs):
-    """Return the momentum-resolved spin respose function"""
+                  nk=None,delta=1e-2,write=None,**kwargs):
+    """Return the momentum-resolved spin respose function. nk is the
+    k-mesh, by default the one of the mean-field loop of H for the dressed
+    response (RPA=True), and 10 for a Hamiltonian from no loop"""
+    nk = _iets_nk(H,nk,10,kwargs)
+    if not (kwargs.get("RPA",True) and _use_pair_basis(H)): # site basis
+        kwargs = _path_kwargs(H,dict(kwargs,nk=nk)) # bands at k, once
+        kwargs.pop("nk")
     def f(q):
         return H.get_spinchi_full(q=q,nk=nk,energies=energies,
                                 delta=delta,**kwargs)

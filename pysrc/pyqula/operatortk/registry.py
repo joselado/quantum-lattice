@@ -21,6 +21,13 @@ def _operators():
     global _registry
     if _registry is not None: return _registry
     from .. import operators
+    def on_columns(m):
+      """The Operator of a function that acts on each column of a block of
+      states, as the product H(k)@m of the valley operators does (a matrix
+      always does)"""
+      out = operators.Operator(m)
+      out.columns = True
+      return out
     reg = {
       "berry": lambda h,**kw: operators.get_berry(h,**kw),
       "site": lambda h,**kw: operators.get_site(h,**kw),
@@ -41,7 +48,7 @@ def _operators():
       "sublattice": lambda h,**kw: operators.get_sublattice(h,mode="both"),
       "sublatticeA": lambda h,**kw: operators.get_sublattice(h,mode="A"),
       "sublatticeB": lambda h,**kw: operators.get_sublattice(h,mode="B"),
-      "interface": lambda h,**kw: operators.get_interface(h),
+      "interface": lambda h,**kw: operators.get_interface(h,fun=kw.get("fun")),
       "spair": lambda h,**kw: operators.get_pairing(h,ptype="s"),
       "deltax": lambda h,**kw: operators.get_pairing(h,ptype="deltax"),
       "deltay": lambda h,**kw: operators.get_pairing(h,ptype="deltay"),
@@ -55,11 +62,11 @@ def _operators():
       "yposition": lambda h,**kw: operators.get_yposition(h),
       "zposition": lambda h,**kw: operators.get_zposition(h),
       "layer": lambda h,**kw: operators.get_layer(h,**kw),
-      "valley": lambda h,**kw: operators.get_valley(h,**kw),
-      "valley_x": lambda h,**kw: operators.get_valley_taux(h,**kw),
-      "valley_y": lambda h,**kw: operators.get_valley_tauy(h,**kw),
-      "valley_upper": lambda h,**kw: operators.get_valley_layer(h,n=-1),
-      "valley_lower": lambda h,**kw: operators.get_valley_layer(h,n=0),
+      "valley": lambda h,**kw: on_columns(operators.get_valley(h,**kw)),
+      "valley_x": lambda h,**kw: on_columns(operators.get_valley_taux(h,**kw)),
+      "valley_y": lambda h,**kw: on_columns(operators.get_valley_tauy(h,**kw)),
+      "valley_upper": lambda h,**kw: on_columns(operators.get_valley_layer(h,n=-1,**kw)),
+      "valley_lower": lambda h,**kw: on_columns(operators.get_valley_layer(h,n=0,**kw)),
       # sum |w|^4 times w depends on the state: not linear
       "ipr": lambda h,**kw: operators.get_ipr(h),
       "potential": lambda h,**kw: operators.get_potential(h,**kw),
@@ -146,8 +153,10 @@ def get_operator(self,name,**kwargs):
           _check_dimension(self,name,name.intra)
           return operators.Operator(name) # return operator
       if type(name) is potentials.Potential or callable(name):
-          out = self.copy()*0. # initialize
-          try: out.add_onsite(name) # a function of the position
+          # a function of the position, the same value on every orbital of
+          # the site, electrons and holes, as the position operators; built
+          # as an onsite energy it was -1 on the holes of a Nambu Hamiltonian
+          try: values = [name(ri) for ri in self.geometry.r]
           except Exception as e:
               raise TypeError("a function passed as an operator is read as "
                   "a function of the position, the onsite value at r, and "
@@ -155,7 +164,8 @@ def get_operator(self,name,**kwargs):
                   ": "+str(e)+"); a function that acts on a wavefunction, "
                   "f(w,k), has to be wrapped as operators.Operator(f)"
                   ) from e
-          return operators.Operator(out.intra,linear=True) # return operator
+          return operators.Operator(operators._site_diagonal(self,values),
+                  linear=True) # return operator
       from .. import algebra
       if algebra.ismatrix(name): # raw matrix
           return operators.Operator(_check_dimension(self,name,name))

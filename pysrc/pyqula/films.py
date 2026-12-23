@@ -5,7 +5,7 @@ from . import sculpt
 def build(h,nz=1):
   """Create Hamiltonian of a film from a 3d geometry"""
 #  if not h.dimensionality==3: raise
-  ho = multicell.supercell_hamiltonian(h,nsuper=[1,1,nz],sparse=False,ncut=3)
+  ho = multicell.supercell_hamiltonian(h,nsuper=[1,1,nz],sparse=False)
   ho.dimensionality = 2 # reduce dimensionality
   ho.geometry.dimensionality = 2 # reduce dimensionality
   ho.geometry = sculpt.set_xy_plane(ho.geometry) # put in the xy plane
@@ -13,6 +13,8 @@ def build(h,nz=1):
   for t in ho.hopping: # loop over hoppings
     if t.dir[2]== 0: hoppings.append(t) # remove in the z direction
   ho.hopping = hoppings # overwrite hoppings
+  from .htk.supercell import keep_interaction_cells
+  keep_interaction_cells(ho,lambda d: d[2]==0) # the same cut
   return ho
 
 
@@ -38,6 +40,8 @@ def hamiltonian_film(hin,nz=10):
     if abs(h.hopping[i].dir[2])<0.1: 
       hopout.append(h.hopping[i])
   h.hopping = hopout
+  from .htk.supercell import keep_interaction_cells
+  keep_interaction_cells(h,lambda d: d[2]==0) # the same cut
   h.dimensionality = 2
   h.geometry.dimensionality = 2
   h.geometry = sculpt.set_xy_plane(h.geometry)

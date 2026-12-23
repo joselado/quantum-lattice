@@ -52,6 +52,7 @@ positive frequency is +Im chi/pi."""
 import numpy as np
 
 from ..chitk import localspinchi
+from ..temperaturetk.defaults import mean_field_temperature
 from . import pairs as pairstk
 
 
@@ -100,8 +101,11 @@ def moment_spinchi(h, q=None, energies=np.linspace(0.0, 4.0, 200), U=None,
         them. None, the default, is the bare mean-field response.
     nk: k-mesh of the bubble for each periodic direction.
     delta: broadening of the frequency.
-    T: temperature of the occupations, equal to delta when not given (the
-        convention of the spin responses of this library).
+    T: temperature of the occupations. When not given it is the
+        temperature the loop of h was converged at (h.temperature,
+        temperaturetk.defaults.mean_field_temperature), since the
+        response is the one of the state of that loop, and delta for a
+        Hamiltonian from a loop at T=0 or from no loop.
     hybridization_scale: factor that multiplies the hybridization V of the
         mean field before the response is computed, 1.5 in the comparison
         of the single-particle bands of the paper.
@@ -112,6 +116,7 @@ def moment_spinchi(h, q=None, energies=np.linspace(0.0, 4.0, 200), U=None,
     spectral weight at positive frequency is +Im chi/pi."""
     what = "the spin susceptibility of the local moments"
     pairs = pairstk.get_pairs(h, what)
+    T = mean_field_temperature(h, T, None) # None: T=delta downstream
     energies = np.atleast_1d(np.asarray(energies, dtype=np.float64))
     if delta <= 0.0:
         raise ValueError("delta must be positive, the broadening of the "
@@ -121,16 +126,29 @@ def moment_spinchi(h, q=None, energies=np.linspace(0.0, 4.0, 200), U=None,
     if U is None: # the bare response needs the matrix elements of S^+ alone
         return localspinchi.bare_raising_chi(h, q=q, energies=energies,
                 nk=nk, delta=delta, T=T, sites=fsites)
-    if q is None: # the local response, every q dressed on its own
-        out, nq = 0., 0
-        for qi, chi in localspinchi.bare_spin_chi_on_mesh(h,
-                energies=energies, nk=nk, delta=delta, T=T, sites=fsites):
-            out = out + _moment_response(chi, qi, U, len(fsites))
-            nq += 1
-        return energies, out/nq
-    chi = localspinchi.bare_spin_chi(h, q=q, energies=energies, nk=nk,
-            delta=delta, T=T, sites=fsites)[1] # (energies, 3nf, 3nf)
-    return energies, _moment_response(chi, q, U, len(fsites))
+    nf = len(fsites)
+    args = dict(energies=energies, nk=nk, delta=delta, T=T, sites=fsites)
+    if localspinchi.raising_channel_closes(h):
+        # S_z is conserved, so chi^{+-} is a block of the response on its
+        # own, and the exchange 2U between the spin components dresses it
+        # as U: one nf x nf matrix per energy instead of a 3nf x 3nf one
+        def dress(chi, qi):
+            return localspinchi._dyson(chi, _residual_at_q(U, qi, nf))
+        if q is not None:
+            return energies, dress(localspinchi.bare_raising_chi(h, q=q,
+                    **args)[1], q)
+        bubbles = localspinchi.bare_raising_chi_on_mesh(h, **args)
+    else: # the three spin components of every moment
+        def dress(chi, qi): return _moment_response(chi, qi, U, nf)
+        if q is not None:
+            return energies, dress(localspinchi.bare_spin_chi(h, q=q,
+                    **args)[1], q)
+        bubbles = localspinchi.bare_spin_chi_on_mesh(h, **args)
+    out, nq = 0., 0 # the local response, every q dressed on its own
+    for qi, chi in bubbles:
+        out = out + dress(chi, qi)
+        nq += 1
+    return energies, out/nq
 
 
 def _moment_response(chi, q, U, nf):

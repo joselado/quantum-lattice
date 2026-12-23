@@ -59,6 +59,7 @@ def honeycomb_armchair_ribbon(ntetramers=10):
   g.name = "honeycomb_armchair_ribbon"  # name of the geometry
   g.xyz2r() # create r coordinates
   g.dimensionality = 1
+  g.update_reciprocal() # update reciprocal lattice vectors
   return g
 
 
@@ -151,6 +152,7 @@ def square_tetramer_ribbon(ntetramers):
     g.has_sublattice = True # has sublattice index
     g.sublattice = [(-1.)**i for i in range(len(x))] # subattice number
     g.dimensionality = 1
+    g.update_reciprocal() # update reciprocal lattice vectors
     return g
 
 
@@ -171,8 +173,10 @@ def square_zigzag_ribbon(npairs):
   g.y = y  # add to the y atribute
   g.z = y*0.0  # add to the z atribute
   g.celldis = s2 # add distance to the nearest cell
+  g.a1 = np.array([s2,0.,0.]) # lattice vector along the ribbon
   g.xyz2r() # create r coordinates
   g.dimensionality = 1
+  g.get_fractional()
   return g
 
 
@@ -208,6 +212,7 @@ def honeycomb_zigzag_ribbon(ntetramers=10):
   g.name = "honeycomb_zigzag_ribbon"
   g.xyz2r() # create r coordinates
   g.dimensionality = 1
+  g.update_reciprocal() # update reciprocal lattice vectors
   return g
 
 
@@ -241,6 +246,7 @@ def honeycomb_lattice_zigzag():
   g.xyz2r() # create r coordinates
   g.dimensionality = 2
   g.center()
+  g.update_reciprocal() # update reciprocal lattice vectors
   return g
 
 def honeycomb_lattice_armchair():
@@ -280,8 +286,8 @@ def _hexagonal_supercell(g,n,name):
               same_length=True,**kwargs)
   # the default search window holds every cell up to n=25. The window is
   # widened only when it finds nothing, so that the cells of the smaller
-  # n, and their handedness (tests/geometry/test_lattice_handedness.py),
-  # stay the ones the default search picks
+  # n stay the ones the default search picks. Every cell is right-handed,
+  # as g is (tests/geometry/test_lattice_handedness.py)
   try: return build()
   except ValueError: pass
   # a vector of length sqrt(n) has components up to sqrt(4n/3) on the
@@ -421,7 +427,7 @@ def square_lattice_bipartite():
   g.dimensionality = 2 # two dimensional system
   g.xyz2r() # create r coordinates
   g.has_sublattice = True # has sublattice index
-  g.sublattice = [-1,1,1,-1] # sublattice number
+  g.sublattice = [-1,1,-1,1] # alternates around the plaquette, Neel
   g.update_reciprocal() # update reciprocal lattice vectors
   return g
 
@@ -493,6 +499,7 @@ def cubic_lattice_bipartite():
   g.dimensionality = 3 # three dimensional system
   g.has_sublattice = True # has sublattice index
 #  g.sublattice = [(-1.)**i for i in range(len(g.x))] # subattice number
+  g.update_reciprocal() # update reciprocal lattice vectors
   return g
 
 
@@ -530,6 +537,7 @@ def lieb_lattice():
   g.xyz2r() # create r coordinates
   g.has_sublattice = True # has sublattice index
   g.sublattice = [(-1.)**i for i in range(len(g.x))] # subattice number
+  g.update_reciprocal() # update reciprocal lattice vectors
   return g
 
 
@@ -569,6 +577,7 @@ def rectangular_kagome_lattice():
   g = g.supercell(2) # create a supercell
   go = g.copy()
   go.a2 = np.array([0.0,np.sqrt(3)*2.0,0.0])
+  go.get_fractional() # a2 changed, so b1,b2 and the fractional coordinates
   return go
 
 

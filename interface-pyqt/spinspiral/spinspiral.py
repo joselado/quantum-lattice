@@ -190,10 +190,11 @@ def initialize():
     h = g.get_hamiltonian(has_spin=True,tij=qtwrap.get_array("hopping"))
     h.add_zeeman(get_exchange_field(g)) # impose the spiral texture
     h.add_rashba(get("rashba")) # Rashba SOC
-    h.add_kane_mele(get("kanemele")) # intrinsic (Kane-Mele) SOC - identically
-        # zero on both lattices here: a chain's two-hop paths are collinear,
-        # and a triangular lattice's come in opposite-chirality pairs that
-        # pyqula averages to zero
+    if get("kanemele")!=0.0: h.add_kane_mele(get("kanemele")) # intrinsic
+        # (Kane-Mele) SOC - identically zero on both lattices here: a chain's
+        # two-hop paths are collinear, and a triangular lattice's come in
+        # opposite-chirality pairs that pyqula averages to zero. Skipped at
+        # zero, where pyqula fails on a multicell Hamiltonian
     h.shift_fermi(get("fermi")) # shift the Fermi energy
     h.turn_dense()
     report_spiral() # tell the user what was actually built

@@ -199,6 +199,8 @@ def build_eh(hin,coupling=None,is_sparse=True):
 
 
 def build_nambu_matrix(hin,c12=None,c21=None,is_sparse=True):
+    if not issparse(hin) and hin.shape[0]%2==0: # dense, see below
+        return build_nambu_matrix_dense(hin,c12=c12,c21=c21)
     n = hin.shape[0]  # dimension of input
     bout = [[None,None],[None,None]] # initialize None matrix
     bout[0][0] = csc_matrix(hin) # electron part
@@ -211,6 +213,34 @@ def build_nambu_matrix(hin,c12=None,c21=None,is_sparse=True):
     out = reorder(bout) # reorder matrix
     if issparse(hin): return out
     else: return out.todense()
+
+
+def time_reversal_dense(m):
+    """time_reversal of a dense matrix, sy conj(m) sy in every pair of
+    spin blocks, as an array: the conjugate with up and down exchanged,
+    and a minus sign on the entries that flip the spin"""
+    m = np.conjugate(np.asarray(m,dtype=np.complex128))
+    out = np.empty_like(m)
+    out[0::2,0::2] = m[1::2,1::2] # up up
+    out[1::2,1::2] = m[0::2,0::2] # down down
+    out[0::2,1::2] = -m[1::2,0::2] # up down
+    out[1::2,0::2] = -m[0::2,1::2] # down up
+    return out
+
+
+def build_nambu_matrix_dense(hin,c12=None,c21=None):
+    """build_nambu_matrix of a dense hin, as the numpy.matrix it gives, put
+    together as one dense array and reordered by indexes. Each entry is
+    the same number the sparse route gives; the sparse route was a third
+    of an iteration of a superconducting mean field on a small cell"""
+    h = np.asarray(algebra.todense(hin),dtype=np.complex128)
+    n = h.shape[0]
+    out = np.zeros((2*n,2*n),dtype=np.complex128)
+    out[0:n,0:n] = h # electron part
+    out[n:2*n,n:2*n] = -time_reversal_dense(h) # hole part
+    if c12 is not None: out[0:n,n:2*n] = algebra.todense(c12) # pairing
+    if c21 is not None: out[n:2*n,0:n] = algebra.todense(c21) # pairing
+    return np.matrix(reorder(out))
 
 
 
@@ -309,7 +339,9 @@ def pairing_block(deltas=[[0.,0],[0.,0.]],r1=[],r2=[],rcut=None):
   pairing can be nonzero, when it is known: only the pairs within it are
   evaluated, found with a KD-tree, so the cost is linear in the number of
   sites. With rcut=None every pair of sites is evaluated, which is
-  quadratic and is what a pairing of unknown range needs."""
+  quadratic and is what a pairing of unknown range needs. A pairing with
+  the attribute batch (a registered mode of sctk.pairing) is evaluated on
+  all the pairs at once, any other one pair by pair."""
   def get_pmatrix(r1i,r2j): # return the different pairings
     if callable(deltas): dv = deltas(r1i,r2j) # get the components
     else: dv = deltas
@@ -323,8 +355,13 @@ def pairing_block(deltas=[[0.,0],[0.,0.]],r1=[],r2=[],rcut=None):
   r1,r2 = np.asarray(r1),np.asarray(r2)
   n1,n2 = len(r1),len(r2) # number of sites
   ii,jj = pairs_within(r1,r2,rcut) # every pair, or those within rcut
-  blocks = np.array([get_pmatrix(r1[i],r2[j]) for (i,j) in zip(ii,jj)],
-          dtype=np.complex128).reshape(len(ii),2,2)
+  batch = getattr(deltas,"batch",None) # the pairs as arrays
+  if batch is not None:
+      blocks = np.array(batch(r1[ii],r2[jj]),
+              dtype=np.complex128).reshape(len(ii),2,2)
+  else:
+      blocks = np.array([get_pmatrix(r1[i],r2[j]) for (i,j) in zip(ii,jj)],
+              dtype=np.complex128).reshape(len(ii),2,2)
   a = np.arange(2)
   rows = (2*ii)[:,None,None] + a[None,:,None] + 0*a[None,None,:]
   cols = (2*jj)[:,None,None] + 0*a[None,:,None] + a[None,None,:]
@@ -402,13 +439,10 @@ def add_pairing_to_hamiltonian(self,**kwargs):
         # this is a workaround to be able to do triplets
         # do it for +k and -k
         if d==(0,0,0): continue # skip onsite
+        if blocks[d].nnz==0: continue # no pair of sites is paired
         m = embed_pairing_block(blocks[d])
-#        m2 = add_pairing(df,r1=r,r2=r2) # new matrix, the other way
-        m2 = m
-        if np.max(np.abs(m))>0.0001: # non zero
-            self.hopping.append(Hopping(d=d,m=m)) # add pairing
-        if np.max(np.abs(m2))>0.0001: # non zero
-            self.hopping.append(Hopping(d=-np.array(d),m=dagger(m2))) # add pairing
+        self.hopping.append(Hopping(d=d,m=m)) # add pairing
+        self.hopping.append(Hopping(d=-np.array(d),m=dagger(m))) # its dagger
       from .multicell import collect_hopping
       self.hopping = collect_hopping(self)
 
@@ -554,6 +588,15 @@ def turn_nambu(self):
   def f(m): return nambu(m,is_sparse=self.is_sparse)
   self.modify_hamiltonian_matrices(f) # modify all the matrices
   self.has_eh = True
+  # the record of a mean-field loop of the normal state (h.integration,
+  # h.condensate, h.energy_cut) ends here: that loop converged no pairing,
+  # so a pairing added from now on is set by hand, and the dressed
+  # response serves it as it serves any gap set by hand
+  # (chitk.channelchi.require_grid_sum). A loop of the Nambu Hamiltonian
+  # writes its own record
+  self.integration = None
+  self.condensate = None
+  self.energy_cut = None
 
 
 from .sctk.extract import get_anomalous_hamiltonian

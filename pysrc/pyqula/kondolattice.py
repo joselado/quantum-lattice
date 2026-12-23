@@ -18,13 +18,12 @@ spin-flip", Eq. 100-102) plus a Lagrange multiplier lam_j enforcing
 <f_j^dagger f_j> = 1 -- see scftk/kondolattice.py for the SCF
 loop and the exact equations it implements.
 
-IMPORTANT normalization caveat: J here is Coleman's Coqblin-Schrieffer
-coupling (Eq. 73, entering the interaction as J/N with N=2), not the
-coefficient of a bare Heisenberg-form J S_j.s_j Kondo coupling -- the two
-differ by an N-dependent numerical factor that Eq. 73-78 already fixes
-unambiguously, so this class follows the paper's own convention exactly
-rather than converting to a different one and risking a silent
-normalization error.
+Normalization: J here is Coleman's Coqblin-Schrieffer coupling (Eq. 73,
+entering the interaction as J/N). For N=2 it is the coefficient of a Kondo
+term written as J S_j.s_j, with s_j = (1/2) c^dag sigma c, since
+sum_ab S_ab c^dagger_b c_a = 2 S.s; it is twice the J' of a term written as
+J' (c^dag sigma c).S. The Schrieffer-Wolff transformation of the symmetric
+Anderson model gives J = 8 t^2/U in this convention (andersonlattice.py).
 
 Physically, the T=0 large-N theory predicts the textbook heavy-fermion band
 structure: an indirect hybridization gap of width ~ T_K = D*exp(-1/(J*rho))
@@ -127,6 +126,66 @@ class KondoLatticeHamiltonian(Hamiltonian):
     The seed mf=(V, lam) takes one V per bond and one lam per moment, or a
     number for all of them.
 
+    With `form_factor=`, a function phi(rc, rm), each moment is coupled to
+    one combination of conduction orbitals, psi_m = sum phi c, instead of
+    one independent channel per bond (the p-wave Kondo chain of
+    arXiv:1403.6819 is psi_m = c_{m+1} - c_{m-1}; see
+    scftk/kondolattice.py)::
+
+        def phi(rc, rm): # the two first neighbors, with opposite signs
+            d = rc[0] - rm[0]
+            return np.sign(d)/np.sqrt(2.) if abs(abs(d)-1.0) < 1e-6 else 0.0
+        h2 = h.get_mean_field_hamiltonian(J=3.0, form_factor=phi,
+                                          filling=0.5, nk=200, mf=(1.0, 0.0))
+        h2.hybridization      # one V per moment, the hopping of a bond is
+                              # V times h2.kondo_form_factor of the bond
+
+    J is then the coupling of the channel, a number or a function read at
+    the site of the moment, and the seed takes one V per moment.
+
+    `fermi=` holds a chemical potential fixed in the loop, in place of the
+    one that `filling` gives. The f level follows it through lam, so it
+    is the chemical potential of the conduction electrons, and the way to
+    dope a finite system, where the one of `filling` is pinned at the flat
+    f level. `h2.conduction_occupation` is the number of conduction
+    electrons on the site of each moment, and `h2.conduction_electrons`
+    their number in the unit cell.
+
+    `conduction_electrons=` holds that number instead, per unit cell or in
+    the whole of a finite system, and the loop finds the chemical
+    potential, which comes back as `h2.fermi`. For an open chain of 10
+    sites with one hole, with the form factor above::
+
+        g = geometry.chain().get_supercell(10)
+        g.dimensionality = 0 # a finite chain
+        h = KondoLatticeHamiltonian(g.get_hamiltonian(has_spin=True))
+        h2 = h.get_mean_field_hamiltonian(J=3.0, form_factor=phi,
+                conduction_electrons=9, mf=(1.0, 0.0), T=1e-2, tol=1e-7)
+        h2.fermi                 # the chemical potential found, -0.6798
+        h2.conduction_electrons  # 9, to tol
+
+    The f fermions are not counted, the constraint holds one on every
+    moment. For the fields of each iteration the loop finds the lam of
+    every moment and the chemical potential that hold the occupations,
+    so every iterate has the number (see
+    scftk.kondolattice.kondo_lattice_mean_field for the method and for
+    what was measured). The number does not have to be whole, it needs
+    T > 0, and it cannot be given together with `fermi`; `filling` is
+    then not used. With `return_total_energy=True` the energy is the free
+    energy, the grand potential plus the chemical potential times the
+    total number of fermions, so two states with the same number compare
+    by it. The state is a solution of the mean-field equations at
+    `h2.fermi`, and where the loop with `fermi=` at that value converges
+    it gives the same state; it does not always converge to it. Where the
+    chemical potential goes down with the number, the loop with `fermi=`
+    gives another state with a lower grand potential, which in a periodic
+    cell is phase separation, and the held state is the solution
+    constrained to the cell. A whole number of electrons in a finite
+    system can put the chemical potential inside a gap of the levels, and
+    then `h2.fermi` is the exact solution at `T`, where the tails of the
+    Fermi function balance, close to the middle of the gap and the same
+    for every seed up to the error of the occupations.
+
     `filling` sets a lattice-wide chemical potential ONCE, from the bare
     (V=0, lam=0) conduction+f bands, and holds it fixed through the SCF
     loop (Hamiltonian.get_fermi4filling's usual fraction-of-all-spin-
@@ -148,8 +207,9 @@ class KondoLatticeHamiltonian(Hamiltonian):
     The routines below work with any of these couplings, since they take
     the Bloch Hamiltonian of the converged mean field with all its bonds.
     Their own `J=` keyword, which sets the amplitude of the composite
-    fermion of a site, takes the same number or function and uses the
-    onsite bond of each moment.
+    fermion of a site, takes the same number or function. The composite
+    spectral function uses every bond that touches the conduction site,
+    and the cotunneling spectrum the onsite bond of each moment.
 
     An external Zeeman/magnetic field couples EXACTLY to both fermion
     species here (the conduction electron and the localized moment
@@ -181,28 +241,13 @@ class KondoLatticeHamiltonian(Hamiltonian):
     def __init__(self, hc=None):
         super().__init__(None)
         if hc is None: return
-        if hc.has_eh:
-            raise ValueError("KondoLatticeHamiltonian does not support a "
-                    "BdG (Nambu) conduction-electron Hamiltonian")
-        hc = hc.copy()
-        hc.turn_spinful()
-        hc = hc.get_dense()
-        nc = len(hc.geometry.r)
-        gf = hc.geometry.copy()
-        gf.r = gf.r.copy()
-        gf.r[:, 2] += 1.0 # offset only so the two sublattices do not overlap
-        gf.r2xyz()
-        hf = gf.get_hamiltonian(has_spin=True, tij=[0.0]) # localized, no bare hopping
-        h0 = fusion.hamiltonian_fusion(hc, hf)
-        # re-run the base __init__ against the fused geometry -- the first
-        # call above (geometry=None, before h0 existed) left
-        # dimensionality/num_orbitals at their geometry=None defaults (0),
-        # which silently collapses get_fermi4filling/eigenvalues etc. to a
-        # single (Gamma-point-only) k-point for any dimensionality>0 system
-        super().__init__(h0.geometry)
-        self.set_multihopping(h0.get_multihopping())
-        self.is_multicell = h0.is_multicell
-        self._kondo_pairs = [(i, nc + i) for i in range(nc)]
+        fuse_localized_orbitals(self, hc, "KondoLatticeHamiltonian")
+
+    def get_supercell(self, nsuper, **kwargs):
+        """The supercell, as Hamiltonian.get_supercell, only when it is the
+        unit cell: see require_unit_cell"""
+        return require_unit_cell(super().get_supercell(nsuper, **kwargs), self,
+                "KondoLatticeHamiltonian")
 
     def get_mean_field_hamiltonian(self, return_total_energy=False, **kwargs):
         scf = kondo_lattice_mean_field(self, self._kondo_pairs, **kwargs)
@@ -210,6 +255,9 @@ class KondoLatticeHamiltonian(Hamiltonian):
             scf.hamiltonian.local_occupation = scf.local_occupation
             scf.hamiltonian.hybridization = scf.hybridization
             scf.hamiltonian.kondo_bonds = scf.kondo_bonds
+            scf.hamiltonian.kondo_form_factor = scf.form_factor
+            scf.hamiltonian.conduction_occupation = scf.conduction_occupation
+            scf.hamiltonian.conduction_electrons = scf.conduction_electrons
             scf.hamiltonian.constraint_lambda = scf.constraint_lambda
         return _mean_field_scf_result(scf, return_total_energy)
 
@@ -221,7 +269,9 @@ class KondoLatticeHamiltonian(Hamiltonian):
         Call it on the Hamiltonian returned by get_mean_field_hamiltonian.
         Returns (energies, dIdV), plus the cc, ff and interference parts
         with return_parts=True; see kondotk.cotunneling.cotunneling_didv
-        for the keywords (tc, tf, J, nk, delta, T, site)."""
+        for the keywords (tc, tf, J, nk, delta, T, site). nk and T are by
+        default the k-mesh and the temperature of the loop; another nk,
+        such as a finer mesh, is read as given."""
         from .kondotk import cotunneling
         return cotunneling.cotunneling_didv(self, **kwargs)
 
@@ -237,7 +287,14 @@ class KondoLatticeHamiltonian(Hamiltonian):
         dictionary with "cc", "FF", "cF" and "gF"; see
         kondotk.compositespectrum.composite_spectral_function for the
         keywords (kpath, energies, delta, J, hybridization_scale, site,
-        nk)."""
+        nk, and gamma_c and gamma_f for a width of the orbitals). With
+        J= and a coupling to other sites, F is the composite fermion of
+        the conduction site c of the pair, the sum of the composite
+        fermions of the bonds that touch it weighted by their couplings,
+        normalized by J_c = sqrt(sum_b J_b^2). So the index of "FF" and
+        "cF" is a conduction site, and F is what enters the Green function
+        of that conduction electron, its T-matrix. For a tip above one
+        moment use J=None (F=f) or get_cotunneling_didv."""
         from .kondotk import compositespectrum
         return compositespectrum.composite_spectral_function(self, **kwargs)
 
@@ -265,3 +322,55 @@ class KondoLatticeHamiltonian(Hamiltonian):
         hybridization_scale, shift, tol, full_output)."""
         from .chitk import kernelchern
         return kernelchern.moment_rpa_chern(self, window, **kwargs)
+
+
+def require_unit_cell(hs, h, name):
+    """Return hs, the supercell of the lattice h of the class name, when it
+    is the cell of h: the same lattice vectors and the same sites in the
+    same order, up to a common shift. Refuse it otherwise. The pairs of
+    conduction and localized sites, and the fields of a converged mean
+    field, are those of the cell the class was built on. In a larger cell
+    only its first moments would hybridize and respond, and in a cell with
+    the sites in another order a pair would join the wrong sites"""
+    g, gs = h.geometry, hs.geometry
+    if gs.r.shape == g.r.shape:
+        dr = gs.r - g.r # the shift of every site
+        a = [[gi.a1, gi.a2, gi.a3][:gi.dimensionality] for gi in (g, gs)]
+        if np.allclose(dr, dr[0], rtol=0., atol=1e-6) and \
+                np.allclose(a[0], a[1], rtol=0., atol=1e-6): return hs
+    raise NotImplementedError("the supercell of a "+name+" is not "
+            "implemented: its pairs of conduction and localized sites are "
+            "those of the cell it was built on, with its lattice vectors "
+            "and the order of its sites. Take the supercell of the "
+            "conduction electrons, "+name+"(hc.get_supercell(n)), and run "
+            "the mean field on it")
+
+
+def fuse_localized_orbitals(self, hc, name):
+    """Build in self the conduction electrons of hc with a second, initially
+    decoupled sublattice of localized f-sites on top, one per site of hc's
+    geometry, offset in z purely so that the two sublattices do not
+    spatially overlap, with zero bare hopping; self._kondo_pairs are the
+    (c, f) site pairs. name is the class, for the error message."""
+    if hc.has_eh:
+        raise ValueError(name+" does not support a "
+                "BdG (Nambu) conduction-electron Hamiltonian")
+    hc = hc.copy()
+    hc.turn_spinful()
+    hc = hc.get_dense()
+    nc = len(hc.geometry.r)
+    gf = hc.geometry.copy()
+    gf.r = gf.r.copy()
+    gf.r[:, 2] += 1.0 # offset only so the two sublattices do not overlap
+    gf.r2xyz()
+    hf = gf.get_hamiltonian(has_spin=True, tij=[0.0]) # localized, no bare hopping
+    h0 = fusion.hamiltonian_fusion(hc, hf)
+    # re-run the base __init__ against the fused geometry -- the first
+    # call (geometry=None, before h0 existed) left
+    # dimensionality/num_orbitals at their geometry=None defaults (0),
+    # which silently collapses get_fermi4filling/eigenvalues etc. to a
+    # single (Gamma-point-only) k-point for any dimensionality>0 system
+    Hamiltonian.__init__(self, h0.geometry)
+    self.set_multihopping(h0.get_multihopping())
+    self.is_multicell = h0.is_multicell
+    self._kondo_pairs = [(i, nc + i) for i in range(nc)]

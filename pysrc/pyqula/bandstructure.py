@@ -104,7 +104,7 @@ def get_bands_nd(h,kpath=None,operator=None,num_bands=None,
                     callback=None,central_energy=0.0,nk=400,
                     ewindow=None,
                     output_file="BANDS.OUT",write=None,
-                    verbose=False):
+                    verbose=False,solver=None):
     """
     Get an n-dimensional bandstructure
 
@@ -113,13 +113,26 @@ def get_bands_nd(h,kpath=None,operator=None,num_bands=None,
         callable, exactly as accepted for a single operator). If a list is
         given, the expectation value of every operator is computed for each
         eigenstate, and the returned array gains one extra row per operator
-        (k, e, c1, c2, ...) instead of just (k, e, c).
+        (k, e, c1, c2, ...) instead of just (k, e, c). Inside a degenerate
+        level the first operator fixes the basis and the next ones split
+        what it leaves degenerate (operatortk.degenerate.resolve), and every
+        operator is evaluated on that one basis. Two separate calls fix the
+        basis each with their own operator, so their values cannot be
+        paired state by state inside a level: give the operators as a list.
 
     ewindow: None, or a callable taking an energy and returning whether to
         keep that band. Applied on every code path (with and without an
         operator, batched or not); the callback, if any, still sees the
         full unfiltered set of energies at each k-point.
+
+    solver: with num_bands, the solver of algebra.partial_eigh, one of
+        algebratk.krylov.get_solver_names(). None is the default one
+        (ARPACK with shift-invert), and "dacp" needs no factorization,
+        for a hundred bands or more of a large system.
     """
+    if solver is not None and num_bands is None:
+        raise ValueError("solver="+repr(solver)+" chooses how num_bands "
+                "bands are computed, and needs num_bands")
     silent = not verbose # print the progress if verbose
     write = filewrite.resolve(write,True) # the call, else the global switch
     if num_bands is not None:
@@ -132,21 +145,15 @@ def get_bands_nd(h,kpath=None,operator=None,num_bands=None,
     elif operator is not None: operator = h.get_operator(operator)
     if isinstance(operator,(list,)): num_waw = len(operator)
     else: num_waw = 1 # number of operator expectation values per band
-    if num_bands is None: # all the bands
-      if operator is not None:
-        def diagf(m): # diagonalization routine
-            return algebra.eigh(m) # all eigenvals and eigenfuncs
-      else:
-        def diagf(m): # diagonalization routine
-            return algebra.eigvalsh(m) # all eigenvals
-    else: # using arpack
+    if num_bands is not None: # using arpack
       h = h.copy()
       h.turn_sparse() # sparse Hamiltonian
       def diagf(m):
         # partial_eigh: the levels nearest to central_energy, whole when
         # they are degenerate, with orthonormal eigenvectors, which an
         # operator weight summed over a degenerate level needs
-        eig,eigvec = algebra.partial_eigh(m,num_bands,sigma=central_energy)
+        eig,eigvec = algebra.partial_eigh(m,num_bands,sigma=central_energy,
+                solver=solver)
         if operator is None: return eig
         else: return (eig,eigvec)
     # open file and get generator
@@ -182,8 +189,9 @@ def get_bands_nd(h,kpath=None,operator=None,num_bands=None,
       for (i,A) in enumerate(oplist): out[:,2+i] = expectation(A,ws,k)
       return out
     def getek(k):
-      """Compute this k-point, returning a numpy array with one row per
-      band: [k_index, energy, (operator expectation values...)]"""
+      """Compute num_bands bands at this k-point, returning a numpy
+      array with one row per band: [k_index, energy, (operator
+      expectation values...)]"""
       hk = hkgen(kpath[k]) # get hamiltonian
       if operator is None:
         es = diagf(hk)
@@ -195,19 +203,24 @@ def get_bands_nd(h,kpath=None,operator=None,num_bands=None,
         return operator_rows(k,es,ws)
     ### Now evaluate the function
     from . import parallel
-    if num_bands is None and not h.is_sparse:
-      # common case (every band of a dense Hamiltonian): batch the H(k)
-      # into numba eigh calls instead of pcall-ing a solver per k-point,
-      # one piece of the path at a time so that the stack of H(k) (and of
-      # eigenvectors) stays bounded however big the cell
+    if num_bands is None:
+      # common case (every band): batch the H(k), densified for a sparse
+      # Hamiltonian, into numba eigh calls instead of pcall-ing a solver
+      # per k-point, one piece of the path at a time so that the stack of
+      # H(k) (and of eigenvectors) stays bounded however big the cell
       from .htk.eigenvectors import peigvalsh_bloch,peigh_bloch,bloch_chunks
       esk = [] # list of per-k arrays, one row per band
       if operator is None:
         es_batch = np.sort(peigvalsh_bloch(hkgen,kpath),axis=1) # (nk,n)
-        for k in range(len(kpath)):
-          es = es_batch[k]
-          if callback is not None: callback(k,es) # call the function
-          esk.append(kes2rows(k,es))
+        if callback is None and not callable(ewindow): # rows of every k
+          (nkp,n) = es_batch.shape
+          esk.append(np.column_stack([np.repeat(np.arange(nkp),n),
+                                      es_batch.ravel()]))
+        else: # the callback and the window go one k-point at a time
+          for k in range(len(kpath)):
+            es = es_batch[k]
+            if callback is not None: callback(k,es) # call the function
+            esk.append(kes2rows(k,es))
       else:
         for c in bloch_chunks(hkgen,kpath): # one piece of the path
           es_batch,ws_batch = peigh_bloch(hkgen,kpath[c]) # ascending
@@ -221,14 +234,6 @@ def get_bands_nd(h,kpath=None,operator=None,num_bands=None,
   #  print("\nBANDS finished")
     return esk.T # return data
 
-
-
-def smalleig(m,numw=10,evecs=False,e0=0.):
-  """
-  The numw eigenvalues nearest to e0, and with evecs=True the
-  eigenvectors as rows, as algebra.smalleig
-  """
-  return algebra.smalleig(m,numw=numw,evecs=evecs,e0=e0)
 
 
 @keywords.renamed_keywords(info='verbose')
@@ -281,13 +286,16 @@ def lowest_bands(h,nkpoints=100,nbands=10,operator = None,
               "num_bands=...) instead")
     if h.dimensionality==1:
       hkgen = h.get_hk_gen() # get generator
+      # a name, a matrix or an Operator, as get_bands takes them; the raw
+      # argument went to braket_wAw, which takes a matrix only
+      operator = h.get_operator(operator)
       for (jk,ik) in enumerate(k):
         hk = hkgen(ik) # get hamiltonians
         eig,eigvec = algebra.partial_eigh(hk,nbands,sigma=0.0)
         eigvec = eigvec.transpose() # tranpose the matrix
         if info:  print("Done",ik,end="\r")
         for (e,v) in zip(eig,eigvec): # loop over eigenvectors
-          rows.append([jk,e,braket_wAw(v,operator)])
+          rows.append([jk,e,operator.braket(v,k=ik).real])
   return _write_band_rows(rows,write)
 
 

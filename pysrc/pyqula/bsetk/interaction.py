@@ -45,15 +45,17 @@ def bare_interaction(h,V=None):
 
         What h.V does NOT capture is worth knowing before relying on this
         default (spinspin.py says the same about its own consumers):
-          - after an *anisotropic* exchange run (J1x/J1y alongside J1z),
-            h.V holds the z channel only, never the x/y ones -- there is
+          - after an exchange run with x/y components, the isotropic
+            J S_i.S_j (J1/J2/J3) and the anisotropic one (J1x/J1y), h.V
+            holds the z channel only, never the x/y ones -- there is
             no single matrix that represents that interaction, so the
             kernel built from it is incomplete rather than merely scaled
           - after SxSx/SySy, h.V is the laboratory z channel, which is
             zero, and the Ising matrix is recorded as the x (or y) channel
             of h.Vchannels, the frame interaction_channels reads it in
-        In both cases h.V alone is not the interaction: pass W explicitly,
-        or use interaction_channels, which reads h.Vchannels too.
+        In both cases h.V alone is not the interaction: use
+        interaction_channels, which reads h.Vchannels too. The exciton
+        kernels, which cannot, take exciton_interaction and refuse.
       - a dict / MultiHopping {(n1,n2,n3): matrix}: used directly as W (NOT
         halved -- a user-supplied interaction is taken at face value, in
         the H_int convention above).
@@ -69,12 +71,26 @@ def bare_interaction(h,V=None):
                 "(get_mean_field_hamiltonian), which stores the "
                 "interaction it converged with as h.V")
         v = V2dict(h.V)
-        return _require_real({d: 2.*np.array(m,dtype=np.complex128)
-            for d,m in v.items()})
+        return _require_shape(h,_require_real({d: 2.*np.array(m,dtype=np.complex128)
+            for d,m in v.items()}))
     else: # explicit interaction, taken at face value
         v = V2dict(V)
-        return _require_real({d: np.array(m,dtype=np.complex128)
-            for d,m in v.items()})
+        return _require_shape(h,_require_real({d: np.array(m,dtype=np.complex128)
+            for d,m in v.items()}))
+
+
+def _require_shape(h,W):
+    """Refuse an interaction whose matrices are not square in the
+    spin-orbitals of the electrons of h, which the kernel would otherwise
+    index as if they were, giving a number with no meaning"""
+    n = h.intra.shape[0]//2 if h.has_eh else h.intra.shape[0]
+    for d,m in W.items():
+        if m.shape!=(n,n):
+            raise ValueError("the interaction has a matrix of shape %s in the "
+                "cell %s, but the Hamiltonian has %d electron spin-orbitals; "
+                "the interaction has to be written in the basis of the "
+                "Hamiltonian"%(str(m.shape),str(d),n))
+    return W
 
 
 def _require_real(W,tol=1e-10):
@@ -88,6 +104,37 @@ def _require_real(W,tol=1e-10):
             "W_ij(d) is real, got an imaginary part of %g; the kernel takes "
             "W(-Q) = conj(W(Q)), which holds only for a real W(d)"%worst)
     return W
+
+
+def transverse_channels(h):
+    """The nonzero x and y channels of the interaction of the mean field of
+    h, as {axis: v} with v in the convention of h.V. Empty after a mean field
+    whose interaction is h.V alone"""
+    ch = getattr(h,"Vchannels",None)
+    if ch is None: return dict() # nothing recorded, h.V is all there is
+    out = {axis: V2dict(ch[axis]) for axis in ("x","y")
+            if ch.get(axis,None) is not None}
+    return {axis: v for axis,v in out.items()
+            if any(np.any(np.array(m)) for m in v.values())}
+
+
+def exciton_interaction(h,V=None,kernel="full"):
+    """bare_interaction(h,V=V) for the kernel of the excitons, which takes
+    one density-density interaction. With V=None it refuses a mean field
+    with an x or y exchange channel: h.V is only the z part of J S_i.S_j, so
+    the kernel would not be the derivative of the mean field, and the
+    energies would depend on the direction of the magnetization. A kernel=
+    without interaction terms, "none", takes any mean field"""
+    from .kernel import kernel_terms # kernel.py imports this module
+    if V is None and any(kernel_terms(kernel)) and transverse_channels(h):
+        raise NotImplementedError("the kernel of the excitons takes one "
+            "density-density interaction, and the mean field of this "
+            "Hamiltonian has an exchange interaction in the x or y spin "
+            "channel (h.Vchannels), which h.V does not hold; "
+            "h.get_magnon_energies(channel='all') has every channel, and V= "
+            "takes a density-density interaction instead of the one of the "
+            "mean field")
+    return bare_interaction(h,V=V)
 
 
 def interaction_channels(h,V=None,transverse=True):
@@ -129,15 +176,9 @@ def interaction_channels(h,V=None,transverse=True):
     W = bare_interaction(h,V=V) # the laboratory frame, h.V or V
     out = [(W,None)]
     if V is not None or not transverse: return out
-    ch = getattr(h,"Vchannels",None)
-    if ch is None: return out # nothing recorded, h.V is all there is
     from ..scftk.spinspin import _AXIS_ROTATION
     from ..rotate_spin import build_rotation_matrix
-    for axis in ("x","y"):
-        v = ch.get(axis,None)
-        if v is None: continue
-        v = V2dict(v)
-        if all(not np.any(np.array(m)) for m in v.values()): continue
+    for axis,v in transverse_channels(h).items():
         R = build_rotation_matrix(1,**_AXIS_ROTATION[axis])
         Wc = {d: 2.*np.array(m,dtype=np.complex128) for d,m in v.items()}
         out.append((Wc,np.array(R,dtype=np.complex128)))
@@ -182,10 +223,14 @@ def spin_block_parts(W):
 
 
 def V2dict(V):
-    """Normalize an interaction to a {direction: matrix} dictionary"""
-    if isinstance(V,MultiHopping): return V.get_dict()
-    if isinstance(V,dict): return V
-    return {(0,0,0): np.array(V,dtype=np.complex128)} # onsite-only matrix
+    """Normalize an interaction to a {direction: matrix} dictionary of
+    dense matrices; the sparse engine stores h.V sparse, and the kernel
+    contracts dense blocks"""
+    from scipy.sparse import issparse
+    def dense(m): return m.toarray() if issparse(m) else m
+    if isinstance(V,MultiHopping): V = V.get_dict()
+    if isinstance(V,dict): return {d: dense(m) for d,m in V.items()}
+    return {(0,0,0): np.array(dense(V),dtype=np.complex128)} # onsite-only matrix
 
 
 def qkey(q):

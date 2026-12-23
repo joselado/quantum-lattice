@@ -11,13 +11,12 @@ def honeycomb_ribbon(n=1,rtype="zigzag",stype="AB",has_spin=True,
                      t = 0.1,efield=0.1):
   """Return the hamiltonian of a ribbon"""
   if rtype=="zigzag":  g = geometry.honeycomb_zigzag_ribbon(n)
-  elif rtype=="armchair":  g = geometry.honeycomb_zigzag_ribbon(n)
+  elif rtype=="armchair": # it built a zigzag ribbon under this name
+    raise NotImplementedError("armchair multilayer ribbons are not "
+            "implemented, only rtype='zigzag'")
   else:
-    raise ValueError("unknown ribbon type; honeycomb_ribbon accepts 'zigzag' "
-            "and 'armchair'")
-  if rtype=="amrchair":
-    raise NotImplementedError("armchair ribbons are not implemented, only "
-            "zigzag ones")
+    raise ValueError("unknown ribbon type "+repr(rtype)+"; honeycomb_ribbon "
+            "accepts 'zigzag'")
   h = g.get_hamiltonian(has_spin=has_spin) # hamiltonian
   if stype=="ABC": # trilayer ABC
     h = build_honeycomb_trilayer(h,t,mvl=[0.,1.])
@@ -130,7 +129,6 @@ def build_honeycomb_bilayer(h,t=0.1,mvl = None ):
   there are no new intercell hoppings in the multilayer"""
   g = h.geometry  # save geometry
   ho = deepcopy(h) # copy the hamiltonian
-  go = deepcopy(g) # copy the geometry
   if mvl is None: # if not provided assume firs neighbors
     mvl = g.r[0] - g.r[1]
   def mono2bi(m):
@@ -139,14 +137,7 @@ def build_honeycomb_bilayer(h,t=0.1,mvl = None ):
       return bmat([[csc(m),None],[None,csc(m)]])
     else:
       return bmat([[csc(m),None],[None,csc(m)]]).toarray()
-  # modify the geometry
-  x,y,z = np.array(g.x), np.array(g.y) ,np.array(g.z) # store positions
-  go.x = np.concatenate([x,x+mvl[0]])  # move 
-  go.y = np.concatenate([y,y+mvl[1]])  # move
-  go.z = np.concatenate([z-1.0,z+1.0])  # separate two units
-  go.xyz2r() # update r coordinates
-  if g.has_sublattice: # if has sublattice, keep the indexes
-    go.sublattice = g.sublattice*2 # two times
+  go = bilayer_geometry(g,mvl=mvl,dz=2.0) # separate two units
   ho.geometry = go # update geometry
   # modify the hamiltonian
   ho.intra = mono2bi(h.intra)  # increase intracell matrix
@@ -159,7 +150,7 @@ def build_honeycomb_bilayer(h,t=0.1,mvl = None ):
   elif h.dimensionality==1: # one dimensional system
     ho.inter = mono2bi(h.inter)  # increase intercell matrix
     dx = g.a1
-    ho.inter += add_interlayer(t,go.r,go.r+dx) # add interlayer coupling
+    ho.inter += add_interlayer(t,go.r,go.r+dx,has_spin=h.has_spin) # add interlayer coupling
   else:
     raise NotImplementedError("build_honeycomb_bilayer is only implemented "
             "for 1d and 2d Hamiltonians")
@@ -172,7 +163,6 @@ def build_honeycomb_trilayer(h,t=0.1,mvl=None):
   there are no new intercell hoppings in the multilayer"""
   g = h.geometry  # save geometry
   ho = deepcopy(h) # copy the hamiltonian
-  go = deepcopy(g) # copy the geometry
   if mvl is None: # if not provided assume firs neighbors
     mvl = g.r[0] - g.r[1]
   def mono2tri(m):
@@ -181,18 +171,12 @@ def build_honeycomb_trilayer(h,t=0.1,mvl=None):
     for i in range(3): 
       mo[i][i] = csc(m)
     return bmat(mo).toarray()
-  # modify the geometry
-  x,y,z = np.array(g.x), np.array(g.y) ,np.array(g.z) # store positions
-  go.x = np.concatenate([x-mvl[0],x,x+mvl[0]])  # move one unit to the right
-  go.y = np.concatenate([y-mvl[1],y,y+mvl[1]])  # leave invariant
-  go.z = np.concatenate([z-2.0,z,z+2.0])  # separate two units
-  go.xyz2r() # update r coordinates
-  if g.has_sublattice: # if has sublattice, keep the indexes
-    go.sublattice = g.sublattice*3 # three times
+  go = geometry.apilate(g,drs=[[-mvl[0],-mvl[1],-2.0],[0.,0.,0.],
+                               [mvl[0],mvl[1],2.0]]) # separate two units
   ho.geometry = go # update geometry
   # modify the hamiltonian
   ho.intra = mono2tri(h.intra)  # increase intracell matrix
-  ho.intra += add_interlayer(t,go.r,go.r) # add interlayer coupling
+  ho.intra += add_interlayer(t,go.r,go.r,has_spin=h.has_spin) # add interlayer coupling
   if h.dimensionality==2: # two dimensional system
     ho.tx = mono2tri(h.tx)  # increase intracell matrix
     ho.ty = mono2tri(h.ty)  # increase intracell matrix
@@ -201,7 +185,7 @@ def build_honeycomb_trilayer(h,t=0.1,mvl=None):
   elif h.dimensionality==1: # one dimensional system
     ho.inter = mono2tri(h.inter)  # increase intercell matrix
     dx = g.a1
-    ho.inter += add_interlayer(t,go.r,go.r+dx) # add interlayer coupling
+    ho.inter += add_interlayer(t,go.r,go.r+dx,has_spin=h.has_spin) # add interlayer coupling
   else:
     raise NotImplementedError("build_honeycomb_trilayer is only implemented "
             "for 1d and 2d Hamiltonians")
@@ -233,16 +217,7 @@ def get_zigzag_bilayer(n=10):
 def bilayer_geometry(g,mvl=None,dz=2.0):
   if mvl is None: # if not provided assume firs neighbors
     mvl = g.r[0] - g.r[1]
-  go = g.copy() # copy geometry
-  x,y,z = np.array(g.x), np.array(g.y) ,np.array(g.z) # store positions
-  go.x = np.concatenate([x,x+mvl[0]])  # move 
-  go.y = np.concatenate([y,y+mvl[1]])  # move
-  go.z = np.concatenate([z-dz/2,z+dz/2])  # separate two units
-  go.xyz2r() # update r coordinates
-  if g.has_sublattice: # if has sublattice, keep the indexes
-    sl = g.sublattice
-    go.sublattice = np.concatenate([sl,sl]) # two times
-  return go
+  return geometry.apilate(g,drs=[[0.,0.,-dz/2],[mvl[0],mvl[1],dz/2]])
 
 
 

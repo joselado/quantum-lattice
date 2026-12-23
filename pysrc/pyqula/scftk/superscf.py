@@ -889,7 +889,9 @@ def pairing_amplitude(h):
     the holes, so the anomalous block is read with these indices, without
     the reordering of superconductivity.get_eh_sector, which densified and
     permuted every hopping at each call (12% of an iteration of the s-wave
-    loop at nk=16, a quarter of BdGFermiLevel.shift)"""
+    loop at nk=16, a quarter of BdGFermiLevel.shift). A sparse block is
+    read on its stored entries, so a large sparse Hamiltonian builds no
+    dense matrix"""
     from scipy.sparse import issparse
     i = np.arange(h.intra.shape[0]//4) # Nambu sites
     e = np.concatenate([4*i,4*i+1]) # electrons
@@ -897,6 +899,54 @@ def pairing_amplitude(h):
     out = 0.
     for m in h.get_dict().values():
         a = m[e,:][:,o]
-        a = a.toarray() if issparse(a) else np.asarray(a)
-        out = max(out,float(np.max(np.abs(a))))
+        if issparse(a):
+            if a.nnz>0: out = max(out,float(abs(a).max()))
+        else: out = max(out,float(np.max(np.abs(np.asarray(a)))))
     return out
+
+
+def loop_error(tol):
+    """Error of the mean field of a loop converged to tol. The loop stops
+    when the mean field changes by less than tol in one iteration, and the
+    distance to the solution is that change over one minus the contraction
+    of the loop, a factor that grows on approaching a transition. In the
+    paramagnetic state of the Kane-Mele model with a Hubbard U (spin-orbit
+    coupling 0.1, antiferromagnetic above U=2.9), the largest element of the
+    part of the mean field that breaks time reversal, H-THT^-1, is 1 tol at
+    U=1.5, 14 tol at U=2.7 and 74 tol at U=2.85, for any tol. The error is
+    taken as 10 tol, and has_time_reversal_symmetry allows 10 times it"""
+    return 10*tol
+
+
+def record_loop_state(h,tol):
+    """Write in h, the Hamiltonian a mean-field loop converged, what its
+    state is, next to the name of its integration (h.integration):
+
+    - h.condensate: whether the loop ended with a condensate, a Nambu
+      Hamiltonian with a pairing above the threshold of
+      chitk.channelchi.is_superconducting. False for a loop without the
+      Nambu spinor, and for a Nambu loop above its critical temperature or
+      with a repulsive interaction, whose pairing ends at the residual of
+      its tolerance. A pairing added to h afterwards is then set by hand.
+      An embedded cell has the condensate of its crystal too.
+    - h.energy_cut: whether the density matrix of the loop kept only the
+      states inside an energy cut, which is the ultracell with emax= or
+      window= (ultracelltk.basis.FoldedBasis.has_cut). Without a cut the
+      ultracell sums over every state of the supercell, as "ed" does.
+    - h.matrix_error: the error of the mean field at the tolerance tol of
+      the loop, see loop_error. Read by
+      htk.symmetry.has_time_reversal_symmetry.
+
+    The consumers decide from these and not from the name of the loop
+    alone (chitk.channelchi.require_grid_sum). The test of the pairing
+    reads the stored entries of a sparse Hamiltonian and builds no dense
+    matrix"""
+    from ..chitk.channelchi import is_superconducting
+    h.matrix_error = loop_error(tol)
+    from ..embedding import Embedding
+    states = [h]
+    if isinstance(h,Embedding): states.append(h.H) # the crystal around it
+    h.condensate = bool(h.has_eh and any(is_superconducting(s) for s in states))
+    basis = getattr(h,"ultracell_basis",None)
+    h.energy_cut = bool(h.integration=="ultracell" and basis is not None
+            and basis.has_cut)

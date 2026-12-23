@@ -15,6 +15,7 @@ from . import inout
 from . import timing
 from . import algebra
 from . import parallel
+from .check import require_hermitian
 from numba import jit
 
 
@@ -88,6 +89,7 @@ def berry_phase(h,nk=20,kpath=None,write=None):
     King-Smith-Vanderbilt evaluation on closed k-loops (six digits).
     """
     write = filewrite.resolve(write,True) # the call, else the global switch
+    require_hermitian(h,"the Berry phase")
     if h.dimensionality==0:
         raise ValueError("a 0-dimensional Hamiltonian has no Brillouin "
           +"zone, so it has no Berry phase")
@@ -317,6 +319,7 @@ def berry_curvature(h,k,dk=0.01,window=None,max_waves=None):
   if h.dimensionality != 2: # only for 2d
     raise ValueError("the Berry curvature is only defined for 2d Hamiltonians")
   k = np.array([k[0],k[1]])
+  require_hermitian(h,"the Wilson-loop curvature (mode='Wilson')")
   (dk1,dk2) = plaquette_sides(dk) # one number, or one per direction
   dx = np.array([dk1,0.])
   dy = np.array([0.,dk2])
@@ -417,6 +420,12 @@ def mesh_chern(h,dk=-1,nk=10,delta=0.0001,mode="Wilson",
     also writes the Berry curvature on the mesh to BERRY_CURVATURE.OUT and
     the Chern number to CHERN.OUT.
 
+    kmesh=, instead of nk, is an evenly spaced product grid of n1 x n2
+    kpoints in reduced coordinates, in any order, such as
+    klist.kmesh(2,nk=[n1,n2]) or klist.partial_kmesh; the volume per
+    kpoint and the default plaquette, half the spacing in each direction,
+    are taken from it, and a dk given in the call is kept.
+
     operator= switches to mode="Green". It is not checked to commute with
     H: one that commutes gives the Chern number of each of its sectors,
     weighted by its eigenvalue, and one that does not gives the integral of
@@ -437,8 +446,9 @@ def mesh_chern(h,dk=-1,nk=10,delta=0.0001,mode="Wilson",
     if automatic_dk:
         if nks[0]==nks[1]: dk = 1./float(2*nks[0])
         else: dk = [1./float(2*nks[0]),1./float(2*nks[1])]
-    if kmesh is not None: # infer the dk of the mesh
-        dk = klist.infer_kmesh_dk(kmesh,d=2)
+    if kmesh is not None: # an evenly spaced product grid, else it raises
+        den = klist.infer_kmesh_density(kmesh,d=2) # volume per kpoint
+        if automatic_dk: dk = klist.infer_kmesh_dk(kmesh,d=2) # half spacing
     if operator is not None and mode=="Wilson":
       print("Switching to Green mode in topology")
       mode="Green"
@@ -476,7 +486,6 @@ def mesh_chern(h,dk=-1,nk=10,delta=0.0001,mode="Wilson",
     if kmesh is None: # no kmesh provided
         c = c/(2.*np.pi*nks[0]*nks[1]) # normalize
     else: # kmesh is given
-        den = klist.infer_kmesh_density(kmesh,d=2) # infer the volume
         c = den*c/(2.*np.pi) # normalize
     if write: open("CHERN.OUT","w").write(str(c)+"\n")
     return c
@@ -703,6 +712,7 @@ def wannier_centers(h,nk=30,nt=100,nocc=None,full=False,loop=0,pump=1,
     write = filewrite.resolve(write,True) # the call, else the global switch
     from .topologytk.qgt import _check_gauge,_orbital_fractions
     _check_gauge(gauge)
+    require_hermitian(h,"the Wannier-center flow")
     dim = h.dimensionality
     if dim not in (2,3):
         raise ValueError("the Wannier-center flow needs a two- or "
@@ -1184,10 +1194,6 @@ def Omega_rmap(h,nrep=5,k=[0.,0.,0.],operator=None,nk=None,write=None,**kwargs):
   if nk is None: # kpoint given
     out = berry_green_rmap_kpoint(h,k=k,operator=operator,**kwargs) 
   else: # kpoint not given
-    if operator is not None: 
-        from . import gauge
-        operator = gauge.Operator2canonical_gauge(h,operator)
-        print("Fixing the gauge in the operator")
     ks = klist.kmesh(h.dimensionality,nk=nk) # kpoints
     def f(ki):
         print("kpoint",ki)

@@ -439,6 +439,11 @@ class SpinonHamiltonian(Hamiltonian):
                 kw["mf"] = {d: np.array(algebra.todense(m),
                         dtype=np.complex128)
                         for d, m in obj2mf(ansatz).items()}
+        # the spinon loop keeps the mixing factor 0.3 when none is given:
+        # in a Zeeman field it converged from 2 of 5 random guesses at 0.3
+        # and from none at 0.6, the default of VJinteraction
+        # (future_development/mean_field_survey.md)
+        if kw.get("mix", None) is None: kw["mix"] = 0.3
         n = len(self.geometry.r)
         filling = np.full(n, 0.5)
         scf = VJinteraction(self, filling=filling, **kw)
@@ -533,7 +538,8 @@ class SpinonHamiltonian(Hamiltonian):
         decoupling="bond", RPA=True dresses the bubble with the exchange
         in the spin channel, chi0 (1 + J(q) chi0)^-1 in the usual sign
         convention (chi0 (1 - J(q) chi0)^-1 in the one of this library,
-        whose static response is negative), arXiv:2503.13831. For the
+        whose static response is negative), arXiv:2503.13831, on the k-mesh
+        of the loop unless another nk is given. For the
         Hartree-Fock one RPA=True is the pair-basis ladder, as for any
         Hamiltonian."""
         from . import gpu
@@ -542,6 +548,9 @@ class SpinonHamiltonian(Hamiltonian):
         if not local or (RPA and spinchi._use_pair_basis(self)):
             return super().get_spinchi_full(RPA=RPA, **kwargs)
         V = spinchi._full_spin_U(self) if RPA else None
+        if V is not None and getattr(self, "site_spin_vertex", False):
+            from .chitk.channelchi import default_loop_mesh_kwargs
+            kwargs = default_loop_mesh_kwargs(self, kwargs) # mesh of the loop
         return localspinchi.spin_chi(self, V=V, **kwargs)
 
     def get_rpa_stiffness(self, q, **kwargs):
@@ -554,13 +563,16 @@ class SpinonHamiltonian(Hamiltonian):
         reciprocal lattice vectors of the cell), and a negative value
         means that the liquid is unstable there. This is the stiffness of
         arXiv:2503.13831 up to the factor -J(q). nk, delta and T are those
-        of the bubble (chitk.localspinchi.static_kernel_eigenvalues)."""
+        of the bubble (chitk.localspinchi.static_kernel_eigenvalues); nk is
+        by default the k-mesh of the loop, and another nk is kept."""
         if not getattr(self, "site_spin_vertex", False):
             raise ValueError("get_rpa_stiffness needs a spinon mean field "
                     "converged with decoupling='bond', whose spin response "
                     "is dressed in the spin channel; this Hamiltonian is "
                     "not one")
         from .chitk import localspinchi, spinchi
+        from .chitk.channelchi import default_loop_mesh_kwargs
+        kwargs = default_loop_mesh_kwargs(self, kwargs) # mesh of the loop
         ev = localspinchi.static_kernel_eigenvalues(self,
                 spinchi._full_spin_U(self), q, **kwargs)
         return ev[0].real
@@ -574,7 +586,10 @@ class SpinonHamiltonian(Hamiltonian):
         appears on a site that has a spinon level at the Fermi energy,
         and a continuum of spinons gives none. See
         kondotk.spinonspectrum.kondo_spectrum for the keyword arguments
-        (site, Jrho_s, T, omega0, Gamma0, T0, order, nk, de, Ts)."""
+        (site, Jrho_s, T, omega0, Gamma0, T0, order, nk, de, Ts). T is the
+        temperature of the electrodes, and the spinon occupations are
+        taken at the temperature of the loop unless Ts is given, on the
+        k-mesh of the loop; another nk raises ValueError."""
         from .kondotk import spinonspectrum
         return spinonspectrum.kondo_spectrum(self, energies, **kwargs)
 

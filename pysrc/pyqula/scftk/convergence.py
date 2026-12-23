@@ -45,6 +45,9 @@ HELD_BY = ("charge", # the field converged, the charge did not
         "kpm_nambu", # the KPM loop of a Nambu h at a filling
         "paired", # the chemical potential of a paired state
         "stop_file", # a STOP file in the working directory
+        "multipliers", # the Lagrange multipliers and the chemical potential
+                # that hold the occupations of the Kondo lattice were not found
+        "decaying", # the field decays towards the trivial solution zero
         )
 
 # the causes that hold the charge whatever the loop does, so that they are
@@ -219,6 +222,26 @@ def _held_message(scf):
     if held=="paired":
         return ("the paired mean field does not hold its charge: %s. %s"
                 % (_charge_sentence(scf), extra))
+    if held=="multipliers":
+        miss = _fmt(getattr(scf, "multipliers_error", None), ".2e")
+        return ("the mean field stopped after %s iterations: the multipliers "
+                "of the constraint, the level lam of every moment, and the "
+                "chemical potential could not hold one fermion on every "
+                "moment and the requested number of conduction electrons "
+                "for the fields of that iteration, and the error of those "
+                "occupations reached %s, above tol=%s. %s. It fails when T "
+                "is far below the spacing of the levels near the chemical "
+                "potential, where the occupations are close to steps, or "
+                "from a seed mf= far from the solution; use a larger T, a "
+                "seed closer to the solution, or a larger cap of Newton "
+                "steps" % (ite, miss, tol,
+                "The search on them ran out of steps" if extra is None
+                else extra))
+    if held=="decaying":
+        return ("the mean field did not converge in %s iterations: its "
+                "field decays towards zero at every iteration, so the "
+                "error relative to the field stays at %s, above tol=%s. %s"
+                % (ite, res, tol, extra))
     if held=="stop_file":
         return ("the mean field did not converge: a STOP file in the "
                 "working directory stopped it after %s iterations" % ite)

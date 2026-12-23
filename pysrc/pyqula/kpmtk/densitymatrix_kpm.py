@@ -20,12 +20,13 @@
 #      the exact-diagonalization path's own phase convention
 #      (dmtk/fulldm.py's exp(2*pi*i*k.d)).
 #
-# BdG/Nambu Hamiltonians (h.has_eh) need a separate "which elements"
-# function (required_elements_eh) instead of just required_elements,
-# because the extra electron-hole doubling is stored in a different index
-# convention than v's -- see required_elements_eh's docstring -- but reuse
-# the exact same per-k Bloch KPM engine (_dm_kpm_from_needed) once the
-# needed (direction,row,col) entries are known.
+# Which elements are needed is scftk.sparsemeanfield.needed_entries, as
+# index arrays per direction, for a normal and for a BdG/Nambu Hamiltonian
+# (h.has_eh), whose extra electron-hole doubling is stored in a different
+# index convention than v's. Both go through the same per-k Bloch KPM
+# engine (_dm_kpm_from_needed). required_elements and required_elements_eh
+# below are the same rule as sets of (direction,row,col), which the
+# quantics density matrix reads (qtcitk/densitymatrix_qtci.py).
 from contextlib import contextmanager
 from functools import lru_cache
 import numpy as np
@@ -45,8 +46,7 @@ from scipy.special import expit
 
 from .. import parallel
 from .bandwidth import estimate_bandwidth
-from .momenttoprofile import generate_profile
-from .kernels import jackson_kernel
+from .kernels import jackson_kernel, jackson_npol
 
 # Shared defaults for the KPM SCF's tuning knobs. scftk/
 # densitydensity_kpm.py's generic_densitydensity_kpm/densitydensity_kpm
@@ -64,7 +64,8 @@ def required_elements(v, tol=1e-10):
       - normal_term_ij (via get_mf_normal) reads dm[d2][j,i] (d2=-d, and
         indices SWAPPED relative to v's own (i,j)) -- so that transposed
         entry is requested at direction d2, not the raw (d,i,j) location;
-      - get_dc_energy instead reads dm[d][i,j] directly, un-transposed, at
+      - the double counting of the energy, get_dc_energy_mf, contracts the
+        mean field with dm[d][i,j] directly, un-transposed, at
         v's own (d,i,j) location.
     Both are required (they are different matrix entries in general), so
     each nonzero v[d][i,j] contributes both. This does not need v to
@@ -81,7 +82,7 @@ def required_elements(v, tol=1e-10):
         d2 = tuple(-x for x in d)
         for i, j in zip(rows, cols):
             i, j = int(i), int(j)
-            needed.add((d, i, j))    # raw: get_dc_energy's dm[d][i,j]
+            needed.add((d, i, j))    # raw: get_dc_energy_mf's dm[d][i,j]
             needed.add((d2, j, i))   # transposed at -d: get_mf_normal's dm[d2][j,i]
             needed.add(((0, 0, 0), i, i))
             needed.add(((0, 0, 0), j, j))
@@ -148,16 +149,19 @@ def required_elements_eh(v, tol=1e-10):
     electron-hole ("anomalous"/pairing) block dma10[key], read at
     required_anomalous_elements(v)'s (d,p,q) triples with p remapped via
     _local_nambu_index(.,"e") and q via _local_nambu_index(.,"h").
-    get_dc_energy (same file) additionally reads dm[(0,0,0)][i,i] and
-    dm[d][i,j] directly, un-reordered, at exactly required_elements(v)'s
-    own raw (d,i,j) positions -- so those are needed a second time, at
-    their *un-mapped* location."""
+    The double counting of the energy, get_dc_energy_mf in scftk/densitydensity.py,
+    reads dm only through get_eh_sector, the electron block and the (0,1)
+    block, at the entries where the mean field is nonzero. The raw,
+    un-mapped (d,i,j) positions added below were what the older
+    get_dc_energy read on the whole Nambu matrix; get_dc_energy_mf does
+    not read them, and they are still requested, a few extra entries per
+    direction."""
     ee = required_elements(v, tol=tol)
     anomalous = required_anomalous_elements(v, tol=tol)
     needed = set()
     for d, i, j in ee:
         needed.add((d, _local_nambu_index(i, "e"), _local_nambu_index(j, "e")))
-        needed.add((d, i, j))  # raw, un-mapped: what get_dc_energy reads
+        needed.add((d, i, j))  # raw, un-mapped: read by the older get_dc_energy, not by get_dc_energy_mf
     for d, p, q in anomalous:
         needed.add((d, _local_nambu_index(p, "e"), _local_nambu_index(q, "h")))
     return needed
@@ -225,7 +229,7 @@ def _numba_threads(cores):
 
 
 # The occupied window of the density matrix and the cumulative density of
-# states of the Fermi count and of the energy stop at -+_WINDOW*scale,
+# states of the Fermi count stop at -+_WINDOW*scale,
 # where the Chebyshev weight 1/sqrt(1-x^2) becomes singular, so a state
 # between _WINDOW*scale and scale is never integrated. The estimated scale
 # is 1.1 times the Gershgorin bound and always leaves that margin; a scale
@@ -283,6 +287,34 @@ def _occupation_coefficients(n_moments, x0, Tr):
         dw = expit(-(x - x0)/Tr) - (x < x0) # f minus the step
         c += coef*(np.cos(np.outer(n, th)) @ (w*dw))/np.pi
     return c
+
+
+# the step in x0 of the centred difference of _occupation_slope. The
+# coefficients vary on the scale of the kernel, 1/n_moments, so the error
+# of the difference is about (n_moments*_SLOPE_STEP)^2, 3e-8 at 1600
+# moments, and the rounding 1e-16/_SLOPE_STEP
+_SLOPE_STEP = 1e-7
+
+
+def _occupation_slope(n_moments, x0, Tr):
+    """The derivative of _occupation_coefficients with respect to x0, the
+    coefficients of the change of the density matrix (and of the count)
+    per unit of the reduced Fermi level: at T=0 a delta function at x0
+    smoothed by the kernel, a local density of states. A centred
+    difference, so it is the derivative of the same rule at any T"""
+    hx = _SLOPE_STEP
+    return (_occupation_coefficients(n_moments, x0 + hx, Tr)
+            - _occupation_coefficients(n_moments, x0 - hx, Tr))/(2.*hx)
+
+
+def _moment_slope(scale, mus, T=0.):
+    """The derivative of the count of _moment_count at zero energy, per
+    unit of energy: the density of states per orbital at the Fermi level,
+    smoothed by the kernel and by T"""
+    mus = np.asarray(mus).real
+    g = jackson_kernel(np.ones(len(mus)))
+    Tr = (abs(T) if T is not None else 0.)/scale
+    return np.sum(g*_occupation_slope(len(mus), 0., Tr)*mus)/scale
 
 
 def _moment_count(scale, mus, T=0.):
@@ -392,12 +424,13 @@ def resolve_kpm_prec(kpm_prec):
 
 def _dm_kpm_from_needed(h, needed, nk=DEFAULT_NK, scale=None,
                          npol=DEFAULT_NPOL, ne=None, cores=None, T=0.0,
-                         kpm_prec=None, trace=False, radius=None):
-    """Shared Bloch-KPM engine: given the (direction, row, col)
-    density-matrix entries to compute (in whatever index convention the
-    caller's "needed" set already uses -- see required_elements/
-    required_elements_eh), sample the same k-mesh the exact-diagonalization
-    path uses (h.geometry.get_kmesh(nk=nk)), and get each needed
+                         kpm_prec=None, trace=False, radius=None,
+                         slope=False, sparse_output=False):
+    """Shared Bloch-KPM engine: given the density-matrix entries to
+    compute, needed = {direction: (rows, cols)} as index arrays with each
+    entry once (scftk.sparsemeanfield.needed_entries), sample the same
+    k-mesh the exact-diagonalization path uses
+    (h.geometry.get_kmesh(nk=nk)), and get each needed
     <i|P_occ(H(k))|j> occupied-projector element from the Chebyshev
     moments of the Bloch Hamiltonian H(k) instead of diagonalizing it. A
     given (i,j) pair is computed once per k (not once per direction): every
@@ -428,17 +461,26 @@ def _dm_kpm_from_needed(h, needed, nk=DEFAULT_NK, scale=None,
     it starts no process pool and leaves the package-wide counts alone.
 
     trace=True also returns the trace moments of H(k), see
-    _kpm_pair_values, as (dm, trace). radius truncates the recursion to
-    the sites within that many hops of each starting orbital
-    (kpmtk/truncation.py), None for the full one.
+    _kpm_pair_values, as (dm, trace). slope=True also returns the
+    derivative of the density matrix with respect to the Fermi level, from
+    the same moments, as (dm, slope) or (dm, slope, trace). radius
+    truncates the recursion to the sites within that many hops of each
+    starting orbital (kpmtk/truncation.py), None for the full one.
+
+    The density matrix comes back as {direction: matrix}, zero at the
+    entries that were not asked for: dense matrices, or with
+    sparse_output=True csr matrices that hold the entries of needed only,
+    so that the memory is linear in their number.
 
     A density-matrix entry is linear in its moments, so the energy
     integral of the Jackson-damped Chebyshev series against the Fermi
     weights is done once, on the basis, and each pair's value is the
     contraction of its moments with the resulting coefficients."""
     norb = h.intra.shape[0]
-    needed = sorted(needed)
-    ds = sorted({d for (d, i, j) in needed})
+    ds = list(needed)
+    rows = [np.asarray(needed[d][0], dtype=np.int64) for d in ds]
+    cols = [np.asarray(needed[d][1], dtype=np.int64) for d in ds]
+    allr, allc = np.concatenate(rows), np.concatenate(cols)
     # H(k) is Hermitian, and so is any function of it, so the (j,i) value
     # at each k is the conjugate of the (i,j) one. Computing both from
     # their own moments lets roundoff open an anti-Hermitian part in the
@@ -449,26 +491,35 @@ def _dm_kpm_from_needed(h, needed, nk=DEFAULT_NK, scale=None,
     # moment work. This is Hermiticity of the whole matrix, so it holds
     # just as well for an electron-hole entry of a Nambu H(k), whose
     # partner is the hole-electron entry, not another pairing one.
-    pairs = sorted({(min(i, j), max(i, j)) for (_, i, j) in needed})
-    pair_index = {p: idx for idx, p in enumerate(pairs)}
-    out = _kpm_pair_values(h, np.array(pairs, dtype=np.int64).reshape(-1, 2),
-            nk=nk, scale=scale, npol=npol, ne=ne, cores=cores, T=T,
-            kpm_prec=kpm_prec, trace=trace, radius=radius)
+    # One integer key per unordered pair, i<=j:
+    keys = np.minimum(allr, allc)*norb + np.maximum(allr, allc)
+    ukeys, inverse = np.unique(keys, return_inverse=True)
+    pairs = np.stack([ukeys//norb, ukeys % norb], axis=1)
+    out = _kpm_pair_values(h, pairs, nk=nk, scale=scale, npol=npol,
+            ne=ne, cores=cores, T=T, kpm_prec=kpm_prec, trace=trace,
+            radius=radius, slope=slope)
     ks, vals = out[0], out[1]
-
-    needed_by_d = dict()
-    for d, i, j in needed: needed_by_d.setdefault(d, []).append((i, j))
-
-    dm = {d: np.zeros((norb, norb), dtype=np.complex128) for d in ds}
     fac = 1./len(ks)
-    for d in ds:
-        phases = np.array([np.exp(2j*np.pi*np.dot(k, d)) for k in ks])
-        for (i, j) in needed_by_d.get(d, []):
-            col = vals[:, pair_index[(min(i, j), max(i, j))]]
-            if i > j: col = col.conj() # see the pairs above
-            dm[d][i, j] = fac*np.sum(phases*col)
-    if trace: return dm, out[2]
-    return dm
+    def assemble(vals):
+        dm = dict()
+        start = 0
+        for d, r, c in zip(ds, rows, cols):
+            idx = inverse[start:start+len(r)] ; start += len(r)
+            phases = np.exp(2j*np.pi*np.array(ks) @ np.array(d, dtype=float))
+            v = vals[:, idx]
+            flip = r > c # the entries below the diagonal, by conjugation
+            v[:, flip] = v[:, flip].conj()
+            data = fac*(phases @ v)
+            if sparse_output:
+                dm[d] = csr_matrix((data, (r, c)), shape=(norb, norb))
+            else:
+                dm[d] = np.zeros((norb, norb), dtype=np.complex128)
+                dm[d][r, c] = data
+        return dm
+    if slope: res = (assemble(vals[..., 0]), assemble(vals[..., 1]))
+    else: res = (assemble(vals),)
+    if trace: res = res + (out[2],)
+    return res[0] if len(res)==1 else res
 
 
 def _pair_moments():
@@ -499,14 +550,13 @@ def _pair_values_of(h, radius):
 
 
 def _kpm_pair_values(h, pairs, nk=DEFAULT_NK, scale=None, npol=DEFAULT_NPOL,
-        ne=None, cores=None, T=0.0, kpm_prec=None, trace=False, radius=None):
+        ne=None, cores=None, T=0.0, kpm_prec=None, trace=False, radius=None,
+        slope=False):
     """The occupied-projector entry <c^dag_i c_j> of every pair (i,j) of
     pairs, an (npairs,2) integer array with i<=j, at every k-point of the
     mesh: returns the k-points and an (nk,npairs) array. This is the part
-    of the KPM density matrix that both assemblies share, the dense one
-    (_dm_kpm_from_needed) and the sparse one (get_dm_kpm_sparse), so the
-    two engines compute the same numbers; see _dm_kpm_from_needed for the
-    method.
+    of the KPM density matrix that knows nothing of the directions; see
+    _dm_kpm_from_needed for the method.
 
     trace=True also returns (scale, mus), the scale of the expansion and
     the first 2*npol Chebyshev moments of the density of states of H(k)
@@ -519,7 +569,13 @@ def _kpm_pair_values(h, pairs, nk=DEFAULT_NK, scale=None, npol=DEFAULT_NPOL,
     radius, a whole number of hops or None, truncates the recursion of
     every starting orbital to the Hamiltonian restricted to the sites
     within radius hops of its tile (kpmtk/truncation.py), so that its cost
-    is the size of that region rather than of the system."""
+    is the size of that region rather than of the system.
+
+    slope=True also contracts the same moments with the derivative of the
+    coefficients with respect to the Fermi level (_occupation_slope, per
+    unit of energy), and the values get a last axis of two: the entry and
+    its derivative. The second contraction costs little against the
+    recursion."""
     kpm_prec = resolve_kpm_prec(kpm_prec)
     if ne is None: ne = npol*4
     ks = [list(k) for k in h.geometry.get_kmesh(nk=nk)]
@@ -547,6 +603,9 @@ def _kpm_pair_values(h, pairs, nk=DEFAULT_NK, scale=None, npol=DEFAULT_NPOL,
     # Fermi count uses (_moment_count). T=0 is the step. ne, the energy
     # grid of the former quadrature, no longer enters
     cint = jack_w*_occupation_coefficients(n_moments, 0., abs(T)/scale)
+    if slope: # the entry and its derivative with respect to the Fermi level
+        cint = np.stack([cint, jack_w*_occupation_slope(n_moments, 0.,
+                abs(T)/scale)/scale], axis=1)
 
     pair_values = _pair_values_of(h, radius)
     ms = [csr_matrix(hk_gen(k))/scale for k in ks]
@@ -578,49 +637,20 @@ def _kpm_pair_values(h, pairs, nk=DEFAULT_NK, scale=None, npol=DEFAULT_NPOL,
 
 def get_dm_kpm_sparse(h, needed, nk=DEFAULT_NK, scale=None,
         npol=DEFAULT_NPOL, ne=None, cores=None, T=0.0, kpm_prec=None,
-        trace=False, radius=None):
-    """Sparse counterpart of _dm_kpm_from_needed, for a large sparse
-    Hamiltonian: needed is a dictionary {direction: (rows, cols)} of index
-    arrays, and the density matrix comes back as {direction: csr_matrix}
-    holding those entries only, so its memory is linear in their number
-    rather than norb^2 per direction. The values are those of
-    _dm_kpm_from_needed, from the same _kpm_pair_values, and the
-    bookkeeping is done on integer arrays (one int64 key per pair) rather
-    than on Python sets and dictionaries of tuples, which at 10^5 sites
-    would be millions of objects. trace=True also returns the trace
-    moments of H(k), see _kpm_pair_values, as (dm, trace), and radius
-    truncates the recursion, see there too."""
-    norb = h.intra.shape[0]
-    ds = list(needed)
-    rows = [np.asarray(needed[d][0], dtype=np.int64) for d in ds]
-    cols = [np.asarray(needed[d][1], dtype=np.int64) for d in ds]
-    allr, allc = np.concatenate(rows), np.concatenate(cols)
-    # one key per unordered pair, i<=j, see _dm_kpm_from_needed
-    keys = np.minimum(allr, allc)*norb + np.maximum(allr, allc)
-    ukeys, inverse = np.unique(keys, return_inverse=True)
-    pairs = np.stack([ukeys//norb, ukeys % norb], axis=1)
-    out = _kpm_pair_values(h, pairs, nk=nk, scale=scale, npol=npol,
+        trace=False, radius=None, slope=False):
+    """The density matrix of a large sparse Hamiltonian at the entries
+    needed, {direction: (rows, cols)} index arrays, as {direction:
+    csr_matrix} holding those entries only, so its memory is linear in
+    their number rather than norb^2 per direction. See
+    _dm_kpm_from_needed for the method, and for trace, radius and slope."""
+    return _dm_kpm_from_needed(h, needed, nk=nk, scale=scale, npol=npol,
             ne=ne, cores=cores, T=T, kpm_prec=kpm_prec, trace=trace,
-            radius=radius)
-    ks, vals = out[0], out[1]
-    fac = 1./len(ks)
-    dm = dict()
-    start = 0
-    for d, r, c in zip(ds, rows, cols):
-        idx = inverse[start:start+len(r)] ; start += len(r)
-        phases = np.exp(2j*np.pi*np.array(ks) @ np.array(d, dtype=float))
-        v = vals[:, idx]
-        flip = r > c # the entries below the diagonal, by conjugation
-        v[:, flip] = v[:, flip].conj()
-        data = fac*(phases @ v)
-        dm[d] = csr_matrix((data, (r, c)), shape=(norb, norb))
-    if trace: return dm, out[2]
-    return dm
+            radius=radius, slope=slope, sparse_output=True)
 
 
 def get_dm_kpm(h, v, nk=DEFAULT_NK, scale=None, npol=DEFAULT_NPOL, ne=None,
                cores=None, T=0.0, kpm_prec=None, trace=False, radius=None,
-               **kwargs):
+               onsite_blocks=False, **kwargs):
     """KPM-based analogue of scftk.densitydensity.get_dm: return
     a dictionary {direction: matrix} with the density matrix, but computing
     only the entries that v actually requires, each one through a sparse
@@ -628,43 +658,32 @@ def get_dm_kpm(h, v, nk=DEFAULT_NK, scale=None, npol=DEFAULT_NPOL, ne=None,
     Meant for sparse/large Hamiltonians where exact diagonalization of a
     dense k-mesh becomes the bottleneck.
 
-    For BdG/Nambu Hamiltonians (h.has_eh) the required entries are
-    determined by required_elements_eh instead of required_elements (see
-    its docstring) -- both are then handed to the same per-k Bloch-KPM
-    engine, _dm_kpm_from_needed. kpm_prec is the precision of its
+    The entries are those of scftk.sparsemeanfield.needed_entries, in the
+    Nambu basis for a BdG Hamiltonian (h.has_eh), and the engine is
+    _dm_kpm_from_needed. kpm_prec is the precision of its
     Chebyshev recursion, see resolve_kpm_prec. trace=True also returns the
     trace moments of H(k), see _kpm_pair_values, as (dm, trace), and radius
-    truncates the recursion, see there too."""
-    ds = [(0, 0, 0)] + [d for d in v if d != (0, 0, 0)]
-    if getattr(h, "has_eh", False):
-        needed = required_elements_eh(v)
-    else:
-        needed = required_elements(v)
+    truncates the recursion, see there too. onsite_blocks=True adds the
+    onsite spin block of every orbital (scftk.mfconstrains.
+    onsite_spin_entries), which the projection of the density matrix of
+    no_net_moment reads."""
+    from ..scftk.sparsemeanfield import needed_entries
+    n = h.intra.shape[0]
+    needed = needed_entries(v, n, has_eh=h.has_eh,
+            onsite_blocks=onsite_blocks)
     out = _dm_kpm_from_needed(h, needed, nk=nk, scale=scale, npol=npol,
             ne=ne, cores=cores, T=T, kpm_prec=kpm_prec, trace=trace,
             radius=radius)
     dm = out[0] if trace else out
     # every direction v has a key for must be present in the output, even
     # if it happened to contribute no required entries of its own
-    for d in ds:
-        if d not in dm:
-            dm[d] = np.zeros((h.intra.shape[0], h.intra.shape[0]),
-                              dtype=np.complex128)
-    if trace: return dm, out[1]
-    return dm
+    for d in v:
+        if d not in dm: dm[d] = np.zeros((n, n), dtype=np.complex128)
+    return out
 
 
-def _cumulative_trapz(y, x):
-    """cumulative_trapz(y,x)[k] = trapezoidal integral of y from x[0] to
-    x[k] (a small local helper so this module doesn't depend on scipy's
-    cumulative_trapezoid, whose name/availability has moved across scipy
-    versions)."""
-    dx = np.diff(x)
-    avg = (y[1:]+y[:-1])/2.
-    return np.concatenate([[0.], np.cumsum(avg*dx)])
-
-
-def _kpm_trace(h, nk, scale, npol, cores, kpm_prec=None, radius=None):
+def _kpm_trace(h, nk, scale, npol, cores, kpm_prec=None, radius=None,
+        delta=None):
     """The scale of the expansion and the first 2*npol Chebyshev moments of
     the density of states of H(k), averaged over the orbitals and the
     k-mesh, (1/N) Tr T_n(H(k)/scale): the trace is exact, one recursion
@@ -676,7 +695,8 @@ def _kpm_trace(h, nk, scale, npol, cores, kpm_prec=None, radius=None):
     (pairmomentsnumba on the CPU, pairmomentsjax on the GPU) with every
     orbital as a starting column and doubling, every k-point in one call.
     kpm_prec is its precision, see resolve_kpm_prec, and radius truncates
-    it, see _kpm_pair_values."""
+    it, see _kpm_pair_values. delta, when given, sets npol to the
+    resolution delta at the scale of this expansion (kernels.jackson_npol)."""
     ks = [list(k) for k in h.geometry.get_kmesh(nk=nk)]
     hk_gen = sparse_hk_gen(h)
     given = scale is not None # see _check_scale_covers_spectrum
@@ -687,6 +707,7 @@ def _kpm_trace(h, nk, scale, npol, cores, kpm_prec=None, radius=None):
                 "(it vanishes at every k) -- cannot set a KPM energy "
                 "scale; check that this Hamiltonian actually has "
                 "hopping/onsite terms in this sector")
+    if delta is not None: npol = jackson_npol(scale, delta)
     kpm_prec = resolve_kpm_prec(kpm_prec)
     ms = [csr_matrix(hk_gen(k))/scale for k in ks]
     N = ms[0].shape[0]
@@ -700,35 +721,9 @@ def _kpm_trace(h, nk, scale, npol, cores, kpm_prec=None, radius=None):
     return scale, np.mean(musk, axis=0).real # k-average of the moments
 
 
-def _dos_profile(mus, ne):
-    """The Jackson-kernel density of states per orbital of the moments mus,
-    on the reduced-energy grid xs ([-0.99,0.99], ne points): returns
-    (xs, ys)"""
-    xs = np.linspace(-1.0, 1.0, ne, endpoint=True)*_WINDOW  # reduced energies
-    ys = generate_profile(mus, xs, kernel="jackson").real
-    return xs, ys
-
-
-def _kpm_dos_moments(h, nk, scale, npol, ne, cores, kpm_prec=None,
-        radius=None):
-    """Shared per-k Bloch-KPM engine for get_fermi4filling_kpm and
-    get_total_energy_kpm: the k-averaged trace moments of _kpm_trace,
-    reconstructed on the standard reduced-energy grid via the Jackson
-    kernel. Returns (scale, xs, ys): xs the reduced-energy grid
-    ([-0.99,0.99]), ys the (real-valued) reconstructed DOS profile on it --
-    ready for either a cumulative-integral inversion (Fermi search) or an
-    energy integral (total energy) downstream, so the two functions that
-    use this can never silently disagree about what "the DOS" means."""
-    if ne is None: ne = npol*4
-    scale, mus = _kpm_trace(h, nk, scale, npol, cores, kpm_prec=kpm_prec,
-            radius=radius)
-    xs, ys = _dos_profile(mus, ne)
-    return scale, xs, ys
-
-
 def get_fermi4filling_kpm(h, filling, nk=DEFAULT_NK, scale=None,
         npol=DEFAULT_NPOL, ne=None, cores=None, T=0., kpm_prec=None,
-        radius=None):
+        radius=None, delta=None):
     """KPM analogue of spectrum.get_fermi4filling: find the Fermi energy
     for a given filling without ever diagonalizing anything, so the KPM
     SCF (scftk/densitydensity_kpm.py) stays fully
@@ -745,7 +740,9 @@ def get_fermi4filling_kpm(h, filling, nk=DEFAULT_NK, scale=None,
     filling, a fractional number of states included. Each refinement step
     costs one more trace, three to five in a metal and one to three in an
     insulator. radius truncates the recursion of the trace, see
-    _kpm_pair_values.
+    _kpm_pair_values. delta, when given, replaces npol by the number of
+    polynomials of that energy resolution, in every expansion at its own
+    scale.
 
     For BdG/Nambu Hamiltonians (h.has_eh), mirrors spectrum.
     get_fermi4filling's own workaround (an approximation, per that
@@ -757,7 +754,7 @@ def get_fermi4filling_kpm(h, filling, nk=DEFAULT_NK, scale=None,
     is not refined: the density matrix expands the Nambu Hamiltonian,
     not the shifted electron-only one, so a refinement would cost traces
     and hold no charge."""
-    kw = dict(kpm_prec=kpm_prec, radius=radius)
+    kw = dict(kpm_prec=kpm_prec, radius=radius, delta=delta)
     if h.has_eh:
         h0 = h.copy()
         h0.remove_nambu()
@@ -831,12 +828,18 @@ class LaggedFermi:
     expansion, whose scale is different, and they differed by 8e-4 and
     1.3e-2.
 
+    The lag is undone to first order inside the iteration: the same
+    recursion gives the derivative of the density matrix with respect to
+    the Fermi level, and hold moves the density matrix and h to the level
+    that holds the filling, see there.
+
     Use: shift(h) before the density matrix of h, which also sets h.fermi,
     then update(h, trace) with the trace moments of that same shifted h
-    (get_dm_kpm and get_dm_kpm_sparse with trace=True), and wants_trace(h)
-    says whether update needs them. error is the filling error of the
-    last density matrix, the occupied fraction at the Fermi level it was
-    computed at minus the requested filling."""
+    (get_dm_kpm and get_dm_kpm_sparse with trace=True), then optionally
+    hold(h, dm, slope), and wants_trace(h) says whether update needs them.
+    error is the filling error of the last density matrix, the occupied
+    fraction at the Fermi level it was computed at minus the requested
+    filling."""
     def __init__(self, filling, nk=DEFAULT_NK, scale=None, npol=DEFAULT_NPOL,
             ne=None, cores=None, T=0., kpm_prec=None, radius=None):
         self.filling = filling
@@ -847,6 +850,8 @@ class LaggedFermi:
         self.mu = None # the Fermi level the next Hamiltonian is shifted by
         self.error = 0.
         self.count = None # the filling read from the last trace, if any
+        self.trace = None # the (scale, moments) of the last expansion
+        self.offset = 0. # the zero of the last h in that expansion
 
     def wants_trace(self, h):
         return not h.has_eh
@@ -864,10 +869,12 @@ class LaggedFermi:
         """trace, the (scale, moments) of the shifted h of this iteration:
         records its filling error, and moves the Fermi level of the next
         iteration to the Fermi level of h"""
+        self.offset = 0. # see hold
         if not self.wants_trace(h):
-            self.error, self.count = 0., None
+            self.error, self.count, self.trace = 0., None, None
             return
         scale, mus = trace
+        self.trace = trace # the expansion of the last density matrix
         # the coefficients of the density matrix itself, so error is the
         # filling error of the trace of the density matrix
         count, fermi = _moment_count(scale, mus, T=self.T)
@@ -875,72 +882,114 @@ class LaggedFermi:
         self.error = abs(self.count - self.filling)
         self.mu = self.mu + fermi(self.filling)
 
+    def move(self, h):
+        """Shift h, in place, from the Fermi level of its last density
+        matrix to the one its expansion found for the filling, the level
+        of the next iteration, and return it"""
+        h.shift_fermi(-(self.mu - h.fermi))
+        h.fermi = self.mu
+        return h
+
+    def hold(self, h, dm, slope):
+        """The density matrix dm of the shifted h of this iteration, moved
+        to the Fermi level that holds the filling, to first order: dm +
+        delta*slope, with slope its derivative with respect to the Fermi
+        level from the same recursion (get_dm_kpm and get_dm_kpm_sparse
+        with slope=True) and delta from the slope of the count at zero
+        energy. h, in place, and h.fermi move by delta with it, so that h
+        is the Hamiltonian of the returned density matrix, and count and
+        error are those of that density matrix. offset is delta, the zero
+        of h in the expansion of trace.
+
+        Without it the Fermi level of a density matrix is the one of the
+        previous Hamiltonian. A charge error then moves the Hartree
+        potential, and a level degenerate at the Fermi energy can cross
+        that old Fermi level, so the count jumps by the level. With a
+        narrow kernel this cycled: on a 66-state flake with a fourfold
+        level at the Fermi energy, at npol=800 and mix=0.2, the density
+        matrix held 14.04 electrons for 16.5 after 1000 iterations, where
+        the loop with this step converges in 8. delta is kept within one
+        kernel width, pi scale/(2 npol), where the first order holds; a
+        Fermi level in a gap has no slope and is left as it is. When the
+        charge still misses, h moved by more than the kernel width, and
+        the loop takes one more recursion at the Fermi level of its
+        expansion (move)"""
+        scale, mus = self.trace
+        dn = _moment_slope(scale, mus, T=self.T) # states per energy
+        if not dn > 0.: return dm
+        w = np.pi*scale/len(mus) # the kernel width
+        delta = float(np.clip((self.filling - self.count)/dn, -w, w))
+        if delta == 0.: return dm
+        h.shift_fermi(-delta)
+        h.fermi = h.fermi + delta
+        self.offset = delta
+        self.count = self.count + delta*dn
+        self.error = abs(self.count - self.filling)
+        return {d: dm[d] + delta*slope[d] for d in dm}
+
 
 def get_total_energy_kpm(h, fermi=0.0, nk=DEFAULT_NK, scale=None,
         npol=DEFAULT_NPOL, ne=None, cores=None, kpm_prec=None, radius=None):
-    """KPM analogue of spectrum.total_energy's exact-diagonalization path
-    (its nbands=None default, which VJinteraction's integration="kpm"
-    branch used to call unconditionally for its post-convergence total
-    energy -- scftk/spinspin.py -- forcing a dense
-    diagonalization there despite everything else in that branch staying
-    diagonalization-free): the k-averaged sum of occupied eigenvalues of h
-    (those below `fermi`), obtained by integrating E*rho(E) up to `fermi`
-    instead of diagonalizing anything.
+    """The band energy of the KPM density matrix of h at the Fermi level
+    fermi, Tr(H rho) per unit cell and averaged over the k-mesh, without a
+    diagonalization: the KPM counterpart of the sum of the occupied
+    eigenvalues of spectrum.total_energy, extensive (summed over the
+    orbitals). The dense KPM route of VJinteraction (scftk/spinspin.py)
+    takes its final energy from it.
 
-    Reuses get_fermi4filling_kpm's exact machinery (_kpm_dos_moments: the
-    same k-averaged, Jackson-kernel-reconstructed per-orbital density of
-    states) so the two functions can never silently disagree about what
-    "the DOS" means, and renormalizes it the same way
-    get_fermi4filling_kpm does -- dividing by its own cumulative integral's
-    endpoint, since a finite-npol/ne reconstruction is not exactly
-    normalized to one state per orbital -- before integrating, so the
-    energy is internally self-consistent with whatever Fermi energy was
-    located via that function on the same h.
+    rho is the Jackson-damped step of the density matrix and of the Fermi
+    count, sum_n g_n c_n T_n(H/scale) with the c_n of
+    _occupation_coefficients at fermi/scale, so the energy needs only the
+    trace moments mu_n = (1/N) Tr T_n(H/scale) that the Fermi search
+    already uses: since x T_n = (T_{n+1} + T_{|n-1|})/2,
 
-    E*rho(E) is integrated over the reduced-energy grid up to fermi/scale
-    (a plain grid-resolution truncation, not an interpolated boundary --
-    consistent with how the rest of this module treats a finite ne grid,
-    e.g. get_fermi4filling_kpm's own np.interp-based inversion), then
-    rescaled: rho_E(E) = rho_x(x)/scale (x=E/scale, so dE=scale*dx), and
-    the result is multiplied by norb since _kpm_dos_moments' profile is
-    normalized per orbital (one state per orbital across the whole
-    window) while this returns the EXTENSIVE total (summed over all norb
-    orbitals), matching spectrum.total_energy's own per-k
-    sum-of-eigenvalues convention (not an average over orbitals).
+        E = N scale sum_n g_n c_n (mu_{n+1} + mu_{|n-1|})/2
 
-    For BdG/Nambu Hamiltonians, raises NotImplementedError rather than
-    silently reusing get_fermi4filling_kpm's electron-only-spectrum
-    workaround: that approximation is defensible for LOCATING a Fermi
-    level (an already fuzzy concept for a superconductor's own BdG
-    spectrum), but silently reusing it here would return the energy of the
-    wrong (unpaired, non-superconducting) electron-only sector instead of
-    the actual BdG spectrum's -- worth raising loudly rather than silently
-    approximating twice over. VJinteraction's integration="kpm" path
-    already excludes Nambu Hamiltonians entirely (see
-    _run_anisotropic_scf's docstring), so this restriction is not new
-    relative to what's already reachable.
+    which takes one moment beyond the 2*npol of the density matrix. This
+    is the energy of get_band_energy_kpm at T=0, which contracts the
+    density matrix with the hoppings instead, to rounding, and the energy,
+    the density matrix and the count are one expansion. A level at the
+    Fermi energy that the kernel fills in part then adds its occupation
+    times its energy, so in a Hamiltonian shifted to its Fermi level it
+    adds nothing. It is the energy of the occupations that the kernel
+    smears, so it lies above the sum of the occupied levels: by 5.3e-3,
+    5.6e-4 and 6.7e-5 at npol=200, 400 and 800 in a mean-field state of a
+    66-state honeycomb flake with a gap of 0.22 and an energy of -25.45
+    (the energy of get_band_energy_kpm there). With a
+    truncated recursion (radius) the two routes are no longer one
+    expansion and differ by the truncation. On an open 400-site chain at
+    half filling (spinless, nk=1, fermi=0, npol=100, radius=8) they
+    differ by 0.22 without a potential, a metal, with this one 2.6e-3
+    from its untruncated value, and by 8.7e-4 with a potential of 0.8
+    that alternates from site to site, with this one 6.6e-5 from it.
 
-    Verified against spectrum.total_energy on a frozen (non-SCF) 18-site
-    honeycomb Hamiltonian with a random exchange field and sublattice
-    imbalance (nk=6, npol=500): agreed to ~0.1% relative -- see
-    tests/scf/test_densitydensity_kpm.py."""
+    Before, this integrated E times the density of states rebuilt on an
+    energy grid, with a sharp cut at the Fermi level and a
+    renormalization by the integral over the grid. The cut split the
+    broadened peak of a level at the Fermi energy and kept the half below
+    it, an error of about minus the kernel width over sqrt(2 pi) per state
+    of that level, falling only as 1/npol: -7.9e-3 on an open 6-site chain
+    with a half-filled level at npol=200, against 2.4e-6 now. ne, the
+    number of points of that grid, no longer enters.
+
+    A Nambu Hamiltonian is refused: its energy is not the trace over the
+    negative levels alone (see get_band_energy_kpm, which takes it)."""
     if h.has_eh:
-        raise NotImplementedError("get_total_energy_kpm does not support "
-                "BdG/Nambu Hamiltonians -- see its own docstring for why "
-                "reusing get_fermi4filling_kpm's electron-only-spectrum "
-                "workaround here specifically would silently return the "
-                "wrong sector's energy rather than just being approximate")
+        raise NotImplementedError("get_total_energy_kpm takes a "
+                "Hamiltonian without Nambu, since it reads the energy from "
+                "the trace moments alone; get_band_energy_kpm gives the "
+                "band energy of a Nambu Hamiltonian")
     norb = h.intra.shape[0]
-    scale, xs, ys = _kpm_dos_moments(h, nk, scale, npol, ne, cores,
+    n_moments = 2*npol # those of the density matrix, see _kpm_pair_values
+    # the moments 0 to 2*npol: the recursion gives them in pairs, and a
+    # moment does not depend on how many follow it
+    scale, mus = _kpm_trace(h, nk, scale, npol + 1, cores,
             kpm_prec=kpm_prec, radius=radius)
-    cdf = _cumulative_trapz(ys, xs)
-    cdf = np.maximum.accumulate(cdf)  # enforce monotonicity, see get_fermi4filling_kpm
-    norm = cdf[-1]  # same renormalization get_fermi4filling_kpm applies
-    x_fermi = fermi/scale
-    mask = xs <= x_fermi
-    if not np.any(mask): return 0.0  # nothing occupied in the sampled window
-    integral = np.trapezoid((xs*ys)[mask], x=xs[mask])
-    return norb*scale/norm*integral
+    cint = jackson_kernel(np.ones(n_moments))*_occupation_coefficients(
+            n_moments, fermi/scale, 0.)
+    n = np.arange(n_moments)
+    xmus = (mus[n + 1] + mus[np.abs(n - 1)])/2. # the moments of x T_n
+    return norb*scale*np.sum(cint*xmus)
 
 
 def get_band_energy_kpm(h, nk=DEFAULT_NK, scale=None, npol=DEFAULT_NPOL,

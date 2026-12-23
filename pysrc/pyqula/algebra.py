@@ -3,6 +3,7 @@ from scipy.sparse import csc_matrix as csc
 from scipy.sparse import csc_matrix
 from scipy.sparse import identity as sparse_identity
 import scipy.linalg as dlg
+from .algebratk.lapackeigh import lapack_eigh
 import scipy.sparse.linalg as slg
 import numpy as np
 #from .algebratk import sparsetensor
@@ -124,7 +125,7 @@ def disentangle_manifold(wfs,A):
     order, and the list of the matching combinations of the wavefunctions
     """
     W = np.array(wfs,dtype=np.complex128) # one wavefunction per row
-    evals,evecs = dlg.eigh(get_representation(W,A)) # diagonalize
+    evals,evecs = lapack_eigh(get_representation(W,A)) # diagonalize
     return evals,list(np.conjugate(evecs.T)@W) # combinations of the rows
 
 
@@ -167,8 +168,13 @@ accelerate = False
 def eigh(m):
     """Wrapper for linalg"""
     m = todense(m)
-    if np.max(np.abs(m.imag))<error: m = m.real # real matrix
-    if not accelerate: return dlg.eigh(m)
+    # the real driver only for a matrix that is exactly real, as _real_stack
+    # of htk/eigenvectors.py does on a k-mesh. With a threshold on the
+    # imaginary part (it was 1e-7, absolute) a small exchange along y or a
+    # small Haldane term was dropped, the level it splits stayed degenerate
+    # and its states came out real, with <sy> = 0 (bug_audit_13.md, A2)
+    if not np.any(m.imag): m = m.real # real matrix
+    if not accelerate: return lapack_eigh(m)
     # check if doing slices helps
     n = m.shape[0] # size of the matrix
     mo = m[0:n:2,1:n:2] # off diagonal is zero
@@ -177,8 +183,8 @@ def eigh(m):
         # detected block diagonal
         # fixed 2-item split: a process pool (pcall) would only add
         # spawn/IPC overhead here, so just call eigh directly twice
-        (es0,vs0) = dlg.eigh(m[0:n:2,0:n:2])
-        (es1,vs1) = dlg.eigh(m[1:n:2,1:n:2])
+        (es0,vs0) = lapack_eigh(m[0:n:2,0:n:2])
+        (es1,vs1) = lapack_eigh(m[1:n:2,1:n:2])
    #     (es0,vs0) = eigh(m[0:n:2,0:n:2]) # recall
    #     (es1,vs1) = eigh(m[1:n:2,1:n:2]) # recall
         es = np.concatenate([es0,es1]) # concatenate array
@@ -188,15 +194,15 @@ def eigh(m):
         return (es,vs) # return the eigenvaleus and eigenvectors
 
     else:
-      if np.max(np.abs(m.imag))<error: # assume real
-          return dlg.eigh(m.real) # diagonalize real matrix
-      else: return dlg.eigh(m) # diagonalize complex matrix
+      if not np.any(m.imag): # real
+          return lapack_eigh(m.real) # diagonalize real matrix
+      else: return lapack_eigh(m) # diagonalize complex matrix
 
 
 def eigvalsh(m):
     """Wrapper for linalg"""
     m = todense(m) # turn the matrix dense
-    if np.max(np.abs(m.imag))<error: m = m.real # real matrix
+    if not np.any(m.imag): m = m.real # exactly real only, see eigh
     if not accelerate: return dlg.eigvalsh(m)
     # check if doing slices helps
     n = m.shape[0] # size of the matrix
@@ -210,7 +216,7 @@ def eigvalsh(m):
         return es
 
     else:
-      if np.max(np.abs(m.imag))<error: # assume real
+      if not np.any(m.imag): # real
           return dlg.eigvalsh(m.real) # diagonalize real matrix
       else: return dlg.eigvalsh(m) # diagonalize complex matrix
 
@@ -249,8 +255,9 @@ def arpack_eigh(m,k=6,return_eigenvectors=True,v0=None,**kwargs):
     of partial_eigh, which sets its tolerance and the size of its Krylov
     space so that degenerate levels come back whole: call that instead."""
     if v0 is None: v0 = np.random.RandomState(0).randn(m.shape[0])
-    if not return_eigenvectors:
-        return slg.eigsh(m,k=k,v0=v0,return_eigenvectors=False,**kwargs)
+    if not return_eigenvectors: # ARPACK's own order is not ascending
+        return np.sort(slg.eigsh(m,k=k,v0=v0,return_eigenvectors=False,
+            **kwargs))
     es,vs = slg.eigsh(m,k=k,v0=v0,**kwargs)
     return rayleigh_ritz(m,vs)
 
@@ -264,7 +271,7 @@ def rayleigh_ritz(m,vs):
     q = np.linalg.qr(np.asarray(vs))[0] # orthonormal basis of the subspace
     mq = np.asarray(m@q) # m applied to it
     hq = np.conjugate(q.T)@mq # m in that basis
-    es,ws = dlg.eigh((hq+np.conjugate(hq.T))/2.) # Hermitian by construction
+    es,ws = lapack_eigh((hq+np.conjugate(hq.T))/2.) # Hermitian by construction
     vs = q@ws # the eigenvectors, orthonormal
     residual = np.max(np.abs(mq@ws - vs*es[None,:])) if len(es)>0 else 0.
     # ARPACK's own tolerance bounds the residual by tol*|m| only, so the
@@ -293,10 +300,10 @@ def partial_eigh(m,k,sigma=None,which="nearest",solver=None,
             eigh_prec=eigh_prec)
 
 
-def smalleig(m,numw=10,evecs=False,e0=0.):
+def smalleig(m,numw=10,evecs=False,e0=0.,solver=None):
     """
     The numw eigenvalues nearest to e0, and with evecs=True the
-    eigenvectors too, as rows
+    eigenvectors too, as rows, from the given solver of partial_eigh
     """
     # the start vector of ARPACK is a seeded random one (partial_eigh):
     # an unseeded one makes the vectors returned when num_waves cuts a
@@ -308,9 +315,11 @@ def smalleig(m,numw=10,evecs=False,e0=0.):
     # for a complex matrix does not.
     from .algebratk import krylov
     m = csc_matrix(m) # sparse matrix
-    numw = min(numw,m.shape[0]) # more than there are is every state
+    # None, or more than there are, is every state, as in the dense path
+    numw = m.shape[0] if numw is None else min(numw,m.shape[0])
     try:
-        out = partial_eigh(m,numw,sigma=e0,return_eigenvectors=evecs)
+        out = partial_eigh(m,numw,sigma=e0,solver=solver,
+                return_eigenvectors=evecs)
     except (slg.ArpackError,krylov.PartialDiagonalizationError) as error:
         if m.shape[0]>maxsize: raise
         warnings.warn("the sparse diagonalization failed ("+str(error)+
@@ -322,23 +331,42 @@ def smalleig(m,numw=10,evecs=False,e0=0.):
     return out[0],out[1].transpose() # eigenvectors as rows
 
 
+def window_eigh(m,numw,e0,reach,evecs=True,solver=None):
+    """
+    The numw eigenvalues nearest to e0, and more when these do not include
+    every state closer to e0 than reach, for a sum over states in an
+    energy window. With evecs=True also the eigenvectors, as columns, from
+    the given solver of partial_eigh. It ends at the full diagonalization when the window holds the whole
+    spectrum
+    """
+    while numw<m.shape[0]-1: # as many as ARPACK can return
+        out = smalleig(m,numw=numw,e0=e0,evecs=evecs,solver=solver)
+        es = out[0] if evecs else out
+        if np.max(np.abs(es-e0))>=reach: # no state within reach is missing
+            return (es,out[1].transpose()) if evecs else es
+        numw = 2*numw
+    return eigh(m) if evecs else eigvalsh(m)
 
-def spectral_gap(m,numw=10,**kwargs):
+
+
+def spectral_gap(m,numw=10,e0=0.,**kwargs):
     """
-    Compute the spectral gap
+    The spectral gap around the energy e0: the distance between the nearest
+    level below e0 and the nearest one above it
     """
-    es = smalleig(m,numw=numw,evecs=False,**kwargs)
-    ev = es[es<0.]
-    ec = es[es>0.]
+    es = smalleig(m,numw=numw,evecs=False,e0=e0,**kwargs)
+    ev = es[es<e0]
+    ec = es[es>e0]
     if len(ev)==0 or len(ec)==0:
-        # the window held states of a single sign, so widen it; this used
+        # the window held states of a single side, so widen it; this used
         # to call gap(), a name that does not exist, and to ask smalleig
         # for a hardcoded 10 eigenvalues, so neither half could work
-        if numw<100: return spectral_gap(m,numw=2*numw,**kwargs)
+        if numw<100: return spectral_gap(m,numw=2*numw,e0=e0,**kwargs)
         else:
-            raise ValueError("no spectral gap was found around zero after "
-                    "enlarging the number of computed eigenvalues to 100")
-    g = np.min(np.abs(ev))+np.min(ec) # gap
+            raise ValueError("no spectral gap was found around e0="+str(e0)
+                    +" after enlarging the number of computed eigenvalues "
+                    "to 100")
+    g = np.min(ec)-np.max(ev) # gap
     return g # return gap
 
 
@@ -359,7 +387,7 @@ def sqrtm_rotated(M,positive=True):
     """Square root for Hermitian matrix in the diagonal basis,
     and rotation matrix"""
     M = (M + dagger(M))/2. # make Hermitian
-    (evals,evecs) = dlg.eigh(M) # eigenvals and eigenvecs
+    (evals,evecs) = lapack_eigh(M) # eigenvals and eigenvecs
     if positive:
         if np.min(evals)<0.:
 #            print("Matrix is not positive defined",print(evals[evals<0.]))
@@ -407,14 +435,15 @@ def applyinverse(A,b):
 
 
 def is_zero(m):
-    """Check if a matrix is zero"""
+    """Check if a matrix is zero, a sparse one on its stored entries"""
+    if issparse(m): return m.nnz==0 or np.max(np.abs(m.data))<1e-6
     m = todense(m)
     return np.max(np.abs(m))<1e-6
 
 
 def bmat(M):
     from scipy.sparse import bmat
-    if len(M)==1: 
+    if len(M)==1 and len(M[0])==1: # a single block
         return todense(M[0][0])
     else: return todense(bmat(M))
 

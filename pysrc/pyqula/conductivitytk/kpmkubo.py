@@ -95,6 +95,16 @@ sparse products plus N M^2 operations at BLAS speed, and the memory is
 and B <= M the number of polynomials stored at once. B is set by the
 memory= budget. When B < M the left set is recomputed M/B times, so a
 smaller memory costs more sparse products but never more memory.
+
+With the GPU switched on (pyqula.gpu.set_gpu(True)) the double moments
+are computed on the device (kpmtk/doublemomentsjax.py), and memory= is
+the budget of the device arrays. They are double precision by default,
+and kpm_prec="single" computes them in single precision, with the matrix
+product in complex64 over chunks of rows added in complex128. On a
+consumer card single precision is several times faster, and it gives
+the absorptive part to about 3e-7 of its peak but the Hall conductivity
+of the Bastin formula only to about 1e-5 e^2/hbar. The single-shot route
+and the sum rule stay on the CPU.
 """
 import functools
 from .. import keywords
@@ -104,6 +114,7 @@ from numba import jit, prange
 
 from .. import parallel
 from .. import klist
+from ..check import require_hermitian
 from ..temperaturetk.defaults import kubo_temperature
 from ..temperaturetk.defaults import fermi_surface_temperature
 from ..kpmtk import kernels as kpmkernels
@@ -184,6 +195,7 @@ def _positions(h,n):
     if h.has_eh: raise NotImplementedError(
         "the KPM conductivity is not implemented for Nambu (superconducting) "
         "Hamiltonians: the charge current operator there is not i[H,r]")
+    require_hermitian(h,"the response of the current")
     r = np.array(h.geometry.r,dtype=np.float64)
     if n%len(r)!=0: raise ValueError(
         "Hamiltonian dimension "+str(n)+" is not a multiple of the number "
@@ -448,10 +460,57 @@ class _Setup(_Bounds):
                 lorentz_lambda=lorentz_lambda)
 
 
-def moments(setup,ntries=10,trace="stochastic",seed=None,memory=2.):
+_cpu_kernel = "the numba double expansion of conductivitytk/kpmkubo.py"
+
+
+def _resolve_prec(kpm_prec):
+    """Precision of the double moments: double by default on both
+    backends, and single only when kpm_prec="single" is asked for on the
+    device, since the CPU kernel is double precision only (pyqula/gpu.py).
+    The default is not single on the device, as gpu.resolve_prec would
+    make it, because single precision shifts the Hall conductivity of the
+    Bastin formula by about 1e-5 e^2/hbar
+    (future_development/kpm_optical_conductivity.md)"""
+    from .. import gpu
+    if kpm_prec is None: return "double"
+    return gpu.resolve_prec(kpm_prec,"kpm_prec",_cpu_kernel)
+
+
+def _device_vector_moments(st,memory,kpm_prec):
+    """_vector_moments on the device (kpmtk/doublemomentsjax.py), as a
+    function of the k-point index and the block of probe vectors. H(k) and
+    the velocities of one k-point at a time are on the device, built from
+    the entries of the multicell Hamiltonian without a sparse matrix"""
+    from ..kpmtk import doublemomentsjax as dev
+    ops = st.ops
+    pattern = dev.Pattern(ops.row,ops.col,ops.n)
+    held = dict(ik=None,A=None)
+    def vector(ik,X,width):
+        if held["ik"]!=ik:
+            held["A"] = None # free the last k-point first
+            hk = ops.data*ops.phase(st.ks[ik])
+            held["A"] = dev.operators(pattern,hk/st.a,
+                    [1j*ops.d[:,al]*hk for al in st.dirs],st.b/st.a,
+                    kpm_prec=kpm_prec)
+            held["ik"] = ik
+        if X.shape[1]<width: # the last block of the exact trace: zero
+            # columns add nothing, and keep the shape of the kernels
+            X = np.concatenate([X,np.zeros((X.shape[0],width-X.shape[1]),
+                dtype=X.dtype)],axis=1)
+        return dev.vector_moments(held["A"],X,st.M,memory)
+    return vector
+
+
+def moments(setup,ntries=10,trace="stochastic",seed=None,memory=2.,
+        kpm_prec=None):
     """Generator of the kernel-weighted double moments mu^ab_nm (one array
     (nd,nd,M,M) per random vector, summed over the k-points and divided by
-    the volume). With trace="exact" it yields a single exact sample"""
+    the volume). With trace="exact" it yields a single exact sample. With
+    the GPU switched on (pyqula/gpu.py) the recursion and the matrix
+    products run on the device, in the precision kpm_prec, with memory the
+    budget of the device arrays"""
+    from .. import gpu
+    kpm_prec = _resolve_prec(kpm_prec)
     parallel.set_num_threads()
     rng = np.random.default_rng(seed)
     st = setup
@@ -459,13 +518,18 @@ def moments(setup,ntries=10,trace="stochastic",seed=None,memory=2.):
     nd = len(st.dirs)
     # one random vector per k-point and sample
     probes = [_probe_blocks(st.ops.n,trace,ntries,rng) for k in st.ks]
-    Hs = [_CSR(st.ops.hamiltonian(k)) for k in st.ks]
-    vs = [[_CSR(st.ops.velocity(k,al)) for al in st.dirs] for k in st.ks]
+    if gpu.get_gpu() and nd>0:
+        vector = _device_vector_moments(st,memory,kpm_prec)
+    else:
+        Hs = [_CSR(st.ops.hamiltonian(k)) for k in st.ks]
+        vs = [[_CSR(st.ops.velocity(k,al)) for al in st.dirs] for k in st.ks]
+        def vector(ik,X,width):
+            return _vector_moments(Hs[ik],vs[ik],X,st.a,st.b,st.M,memory)
     for blocks in zip(*probes): # loop over samples
         mu = np.zeros((nd,nd,st.M,st.M),dtype=np.complex128)
         for ik in range(len(st.ks)):
             for X in blocks[ik]:
-                mu += _vector_moments(Hs[ik],vs[ik],X,st.a,st.b,st.M,memory)
+                mu += vector(ik,X,blocks[ik][0].shape[1])
         yield mu*gg/st.V
 
 
@@ -506,27 +570,66 @@ def _phi(x,M):
     return out
 
 
+def _chebyshev_coefficients(f,M):
+    """The coefficients c_n, n < M, of f(x) = sum_n c_n T_n(x). f takes the
+    array of the nodes and returns one value per node, or one row of values
+    per node for several functions at once, and then c has one column per
+    function. The integral over x is the sum over 4M Chebyshev-Gauss nodes
+    x_j = cos(pi (j+1/2)/4M), which is a discrete cosine transform of f(x_j),
+    so its memory is linear in M"""
+    from scipy.fft import dct
+    ne = 4*M
+    x = np.cos(np.pi*(np.arange(ne)+0.5)/ne)
+    out = dct(f(x),type=2,axis=0)[0:M]/ne
+    out[0] /= 2.
+    return out
+
+
 @jit(nopython=True,parallel=True,cache=True)
-def _contract(x2,idx,wts,Y):
-    """sum_j wts_j sum_n (2 - delta_n0) T_n(x2_j) Y[idx_j,ab,n], with the
-    Chebyshev polynomials built by their recursion, parallel over the
-    energy nodes"""
-    nj = len(idx)
-    nab = Y.shape[1]
-    M = Y.shape[2]
-    part = np.zeros((nj,nab),dtype=np.complex128)
-    for j in prange(nj): # parallel loop over the energy nodes
-        x = x2[j]
-        y = Y[idx[j]]
-        t0 = 1.
-        t1 = x
-        for ab in range(nab): part[j,ab] = y[ab,0]
+def _contract(E,ws,a,b,lo,hi,q,Yr,Yi):
+    """For every frequency w_i of ws and every component ab, the sum
+
+      sum_j q_ij/sqrt(1-x_j^2) sum_n (2 - delta_n0) T_n(x_j) Y[ab,n,j],
+
+    x_j = (E_j + w_i - b)/a, over the energy nodes lo_i <= j < hi_i, with
+    Y = Yr + i Yi. Parallel over the frequencies. The recursion of T_n runs
+    on all the nodes of a frequency at once, the nodes in the inner loops,
+    where nothing depends on the previous element and so they vectorize"""
+    nab,M = Yr.shape[0],Yr.shape[1]
+    out = np.zeros((len(ws),nab),dtype=np.complex128)
+    for i in prange(len(ws)): # parallel loop over the frequencies
+        l = lo[i]
+        nj = hi[i]-l
+        x = np.empty(nj)
+        t0 = np.ones(nj) # T_n-1
+        t1 = np.empty(nj) # T_n
+        for j in range(nj):
+            x[j] = (E[l+j]+ws[i]-b)/a
+            t1[j] = x[j]
+        sr = np.empty((nab,nj)) # sum over n, real part
+        si = np.empty((nab,nj)) # sum over n, imaginary part
+        for ab in range(nab):
+            for j in range(nj):
+                sr[ab,j] = Yr[ab,0,l+j]
+                si[ab,j] = Yi[ab,0,l+j]
         for n in range(1,M):
-            for ab in range(nab): part[j,ab] += 2.*t1*y[ab,n]
-            t0,t1 = t1,2.*x*t1-t0
-        for ab in range(nab): part[j,ab] *= wts[j]
-    out = np.zeros(nab,dtype=np.complex128)
-    for j in range(nj): out += part[j]
+            for ab in range(nab):
+                yr,yi = Yr[ab,n],Yi[ab,n]
+                r,m = sr[ab],si[ab]
+                for j in range(nj):
+                    r[j] += 2.*t1[j]*yr[l+j]
+                    m[j] += 2.*t1[j]*yi[l+j]
+            for j in range(nj):
+                t = 2.*x[j]*t1[j]-t0[j]
+                t0[j] = t1[j]
+                t1[j] = t
+        for ab in range(nab):
+            re,im = 0.,0.
+            for j in range(nj):
+                wt = q[i,l+j]/np.sqrt(1.-x[j]*x[j])
+                re += wt*sr[ab,j]
+                im += wt*si[ab,j]
+            out[i,ab] = re + 1j*im
     return out
 
 
@@ -955,7 +1058,8 @@ def absorptive(st,mu,energies,fermi=0.,T=0.,ne=None):
     finite T. So any w works, w=0 included, and the result does not depend
     on ne also when T is below the spacing of the nodes, about pi a/ne
     (delta/7 for the default ne). A T of several spacings, as the default
-    T = delta, gives the midpoint rule on the nodes to rounding"""
+    T = delta, gives the midpoint rule on the nodes to rounding. fermi is
+    one Fermi level, or an array with the one of each frequency"""
     M = st.M
     a,b = st.a,st.b
     if ne is None: ne = 4*M
@@ -967,28 +1071,42 @@ def absorptive(st,mu,energies,fermi=0.,T=0.,ne=None):
     inside = (E>st.emin-pad)&(E<st.emax+pad)
     phit = _phi(x,M)/(np.pi*a) # phi_n times sqrt(1-x^2)
     nd = len(st.dirs)
-    Y = mu.real@phit + 1j*(mu.imag@phit) # Y[a,b,n,j] = sum_m mu_nm phi~_m(E_j)
-    Y = np.ascontiguousarray(np.transpose(Y.reshape((nd*nd,M,ne)),(2,0,1)))
+    # Y[ab,n,j] = sum_m mu_nm phi~_m(E_j), real and imaginary part
+    m = mu.reshape((nd*nd,M,M))
+    Yr = np.ascontiguousarray(m.real@phit)
+    Yi = np.ascontiguousarray(m.imag@phit)
+    ws,fermis = np.broadcast_arrays(np.asarray(energies,dtype=np.float64),
+            np.asarray(fermi,dtype=np.float64))
     parallel.set_num_threads()
-    out = np.zeros((len(energies),3,3),dtype=np.complex128)
-    for iw,w in enumerate(energies):
-        E2 = E + w
-        keep = inside & (E2>st.emin-pad) & (E2<st.emax+pad) & \
-                (np.abs(E2-b)<a*(1.-1e-9))
-        # the occupation factor, integrated over the interpolant of the rest
-        q = _box_weights(ne,fermi,w,a,b,T=max(T,0.))
-        keep = keep & (q!=0.)
-        if not np.any(keep): continue
-        idx = np.nonzero(keep)[0]
-        x2 = (E2[idx]-b)/a
+    out = np.zeros((len(ws),3,3),dtype=np.complex128)
+    # M frequencies at a time, so that their weights take at most half of
+    # the memory of Y
+    for i0 in range(0,len(ws),M):
+        w1 = np.ascontiguousarray(ws[i0:i0+M])
+        qs = np.zeros((len(w1),ne)) # weights of the nodes
+        lo,hi = np.zeros((2,len(w1)),dtype=np.int64) # range of the nodes
+        for i,w in enumerate(w1):
+            E2 = E + w
+            keep = inside & (E2>st.emin-pad) & (E2<st.emax+pad) & \
+                    (np.abs(E2-b)<a*(1.-1e-9))
+            if not np.any(keep): continue
+            # the occupation factor, integrated over the interpolant of the
+            # rest
+            q = _box_weights(ne,fermis[i0+i],w,a,b,T=max(T,0.))
+            keep = keep & (q!=0.)
+            if not np.any(keep): continue
+            idx = np.nonzero(keep)[0]
+            # E is monotonic, so every node of the range has |x_j| < 1
+            lo[i],hi[i] = idx[0],idx[-1]+1
+            qs[i,idx] = q[idx]
         # phi_n(E+w) = (2 - delta_n0) T_n(x2)/(pi a sqrt(1-x2^2)), times the
         # weight q_j of pi int dE on the Chebyshev-Gauss nodes, which away
         # from the Fermi edges is r_j pi/ne, the midpoint rule in
         # theta = arccos(x)
-        wts = q[idx]/np.sqrt(1.-x2**2)
-        s = _contract(x2,idx,wts,Y).reshape((nd,nd))
+        s = _contract(E,w1,a,b,lo,hi,qs,Yr,Yi).reshape((-1,nd,nd))
         for ia,al in enumerate(st.dirs):
-            for ib,be in enumerate(st.dirs): out[iw,al,be] = s[ia,ib]
+            for ib,be in enumerate(st.dirs):
+                out[i0:i0+len(w1),al,be] = s[:,ia,ib]
     return out
 
 
@@ -1049,10 +1167,9 @@ def bastin(st,mu,fermis,T=0.,ne=None):
     integrand carries 1/(1-e^2)^2, and this term gave sigma_xx = -3 in the
     gap of a Chern insulator. The Kubo-Greenwood route has no such term"""
     out = _bastin_integral(st,mu,fermis,T=T,ne=ne)
-    for i,mf in enumerate(np.atleast_1d(fermis)):
-        kg = absorptive(st,mu,[0.],fermi=float(mf),T=T,ne=ne)[0].real
-        out[i] = (kg + kg.T)/2. + (out[i] - out[i].T)/2.
-    return out
+    fermis = np.atleast_1d(np.array(fermis,dtype=np.float64))
+    kg = absorptive(st,mu,np.zeros(len(fermis)),fermi=fermis,T=T,ne=ne).real
+    return (kg + np.swapaxes(kg,1,2))/2. + (out - np.swapaxes(out,1,2))/2.
 
 
 def _bastin_integral(st,mu,fermis,T=0.,ne=None):
@@ -1219,7 +1336,7 @@ def optical_conductivity(h,energies=None,nk=1,T=None,delta=0.1,
         component=None,npol=None,ntries=10,kernel="jackson",
         lorentz_lambda=3.,trace="stochastic",seed=None,fermi=0.,
         scale=None,memory=2.,volume=None,ne=None,return_error=False,
-        intraband=True,interband=True,reactive=True):
+        intraband=True,interband=True,reactive=True,kpm_prec=None):
     """
     integration="kpm"
     -----------------
@@ -1265,8 +1382,15 @@ def optical_conductivity(h,energies=None,nk=1,T=None,delta=0.1,
     scale : float
       half width of the rescaled spectrum, default from Lanczos padded by 5%
     memory : float
-      budget in GB for the stored Chebyshev vectors (default 2); a smaller
-      budget recomputes the left set more often, at the same result
+      budget in GB for the stored Chebyshev vectors (default 2), on the
+      GPU the budget of the device arrays; a smaller budget recomputes the
+      left set more often, at the same result
+    kpm_prec : str
+      precision of the moments on the GPU (pyqula.gpu.set_gpu(True)),
+      "double" (default) or "single", about 10 times faster on a consumer
+      card for 1e6 orbitals; it gives the absorptive part to about 3e-7
+      of its peak and the Hall conductivity to about 1e-5 e^2/hbar. The
+      CPU computes in double precision only
     volume : float
       volume that normalizes the result, default the cell volume (1 for a
       finite system, which then gives the extensive total)
@@ -1291,7 +1415,8 @@ def optical_conductivity(h,energies=None,nk=1,T=None,delta=0.1,
     st = _Setup(h,nk=nk,delta=delta,npol=npol,kernel=kernel,
             lorentz_lambda=lorentz_lambda,scale=scale,volume=volume)
     samples,musum = [],0.
-    for mu in moments(st,ntries=ntries,trace=trace,seed=seed,memory=memory):
+    for mu in moments(st,ntries=ntries,trace=trace,seed=seed,memory=memory,
+            kpm_prec=kpm_prec):
         s = absorptive(st,mu,energies,fermi=fermi,T=T,ne=ne)
         # the transform is linear in the moments, so without error bars it
         # is done once, on their mean
@@ -1313,7 +1438,7 @@ def optical_conductivity(h,energies=None,nk=1,T=None,delta=0.1,
 
 
 def _dc_bastin(h,fermi,nk,T,delta,npol,ntries,kernel,lorentz_lambda,trace,
-        seed,scale,memory,volume,ne):
+        seed,scale,memory,volume,ne,kpm_prec):
     """Samples of the Kubo-Bastin tensor, (len(fermi),3,3) each"""
     T = kubo_temperature(T,delta) # T=None is T=delta
     if kernel is None: kernel = "jackson"
@@ -1321,17 +1446,22 @@ def _dc_bastin(h,fermi,nk,T,delta,npol,ntries,kernel,lorentz_lambda,trace,
             lorentz_lambda=lorentz_lambda,scale=scale,volume=volume)
     return [bastin(st,mu,fermi,T=T,ne=ne)
             for mu in moments(st,ntries=ntries,trace=trace,seed=seed,
-                memory=memory)]
+                memory=memory,kpm_prec=kpm_prec)]
 
 
 def _dc_singleshot(h,fermi,nk,T,delta,npol,ntries,kernel,lorentz_lambda,
-        trace,seed,scale,memory,volume,ne):
+        trace,seed,scale,memory,volume,ne,kpm_prec):
     """Samples of the single-shot Kubo-Greenwood tensor, (len(fermi),3,3)
     each, with the longitudinal components on the diagonal and NaN off it"""
     if T is not None and T!=0.: raise NotImplementedError(
         "mode='singleshot' is the zero-temperature Kubo-Greenwood formula, "
         "so T must be None or 0, got T="+str(T)+"; use mode='bastin' for a "
         "finite temperature")
+    if kpm_prec=="single": raise NotImplementedError(
+        "kpm_prec='single' is not implemented for mode='singleshot', whose "
+        "single Chebyshev series per Fermi level runs on the CPU in double "
+        "precision, also with the GPU switched on; use mode='bastin' for "
+        "the device kernel, or kpm_prec='double'")
     for name,value in [("npol",npol),("kernel",kernel),("ne",ne)]:
         if value is not None: raise ValueError(
             name+" does not apply to mode='singleshot', whose resolution is "
@@ -1363,7 +1493,7 @@ def get_dc_mode_names():
 def dc_conductivity(h,fermi=0.,nk=1,T=None,delta=0.1,npol=None,ntries=10,
         kernel=None,lorentz_lambda=3.,trace="stochastic",seed=None,
         scale=None,memory=2.,volume=None,ne=None,component=None,
-        return_error=False,mode="bastin"):
+        return_error=False,mode="bastin",kpm_prec=None):
     """DC conductivity tensor sigma_ab(fermi,T) of a large sparse
     Hamiltonian from a Chebyshev expansion, by one of two routes.
 
@@ -1417,9 +1547,15 @@ def dc_conductivity(h,fermi=0.,nk=1,T=None,delta=0.1,npol=None,ntries=10,
       half width of the rescaled spectrum (default from Lanczos, padded by
       5%), the memory budget in GB for the stored polynomials (for
       "singleshot", the stored vectors of the Fermi levels, which then run
-      in batches), the volume that normalizes a finite system (default 1)
-      and the number of energy nodes of the integral (default 4 times the
-      moments, "bastin" only)
+      in batches; on the GPU the budget of the device arrays), the volume
+      that normalizes a finite system (default 1) and the number of energy
+      nodes of the integral (default 4 times the moments, "bastin" only)
+    kpm_prec : str
+      precision of the moments of "bastin" on the GPU
+      (pyqula.gpu.set_gpu(True)), "double" (default) or "single". Single
+      precision is about 10 times faster on a consumer card for 1e6
+      orbitals and gives the Hall conductivity to about 1e-5 e^2/hbar.
+      "singleshot" runs on the CPU in double precision
     component : str or None
       e.g. "xy" to return only that component ("xx", "yy" or "zz" for
       "singleshot")
@@ -1441,7 +1577,7 @@ def dc_conductivity(h,fermi=0.,nk=1,T=None,delta=0.1,npol=None,ntries=10,
         "mode='singleshot' gives only the longitudinal components (xx, yy, "
         "zz), not "+repr(component)+"; use mode='bastin' for the Hall part")
     samples = _dc_modes[mode](h,fermi,nk,T,delta,npol,ntries,kernel,
-            lorentz_lambda,trace,seed,scale,memory,volume,ne)
+            lorentz_lambda,trace,seed,scale,memory,volume,ne,kpm_prec)
     sigma,err = _mean_and_error(samples)
     if np.ndim(fermi)==0: sigma,err = sigma[0],err[0]
     if component is not None:
@@ -1464,10 +1600,8 @@ def sum_rule_weight(h,nk=1,T=None,fermi=0.,npol=200,ntries=10,
     parallel.set_num_threads()
     st = _Setup(h,nk=nk,npol=npol,scale=scale,volume=volume)
     M = st.M
-    ne = 4*M
-    x = np.cos(np.pi*(np.arange(ne)+0.5)/ne)
     # Chebyshev coefficients of f(a x + b), with the Jackson kernel
-    cf = _phi(x,M)@_fermi(st.a*x+st.b,fermi,T)/ne*st.g
+    cf = _chebyshev_coefficients(lambda x: _fermi(st.a*x+st.b,fermi,T),M)*st.g
     rng = np.random.default_rng(seed)
     out = []
     probes = [list(_probe_blocks(st.ops.n,trace,ntries,rng)) for k in st.ks]

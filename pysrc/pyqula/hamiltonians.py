@@ -134,6 +134,9 @@ class Hamiltonian():
         self.geometry = sculpt.remove_sites(self.geometry,store)
         f = lambda m: crop_matrix(m,store)
         self.modify_hamiltonian_matrices(f) # modify all the matrices
+        # the interaction is in the same spinless site basis
+        from .htk.supercell import map_interaction
+        map_interaction(self,lambda v: {d:f(m) for d,m in v.items()})
     def get_filling(self,**kwargs):
         """Get the filling of a Hamiltonian at this energy"""
         return spectrum.get_filling(self,**kwargs) # eigenvalues
@@ -462,8 +465,10 @@ class Hamiltonian():
         """Full spin-spin response function.
 
         With RPA=True (the default) an interaction that couples each site
-        only to itself (a Hubbard U) is dressed with the site-basis
-        vertex, which is exact there for the transverse response. An
+        only to itself (a Hubbard U) is dressed in the spin and the
+        charge of every site together, and on a Nambu Hamiltonian in the
+        onsite pairing too, so that the response is the derivative of the
+        mean-field loop; see chitk.spinchi.spinchi_full. An
         interaction that couples
         different sites, density-density or exchange, is summed in the
         pair basis instead (chitk.pairchi), with the same keyword
@@ -481,7 +486,9 @@ class Hamiltonian():
     def get_rpa_kernel_poles(self,**kwargs):
         """Return the poles of the RPA kernel 1 - U*chi(q,omega), i.e. the
         frequencies of the collective modes/instabilities of the
-        interacting response function"""
+        interacting response function, for the V and the operators of
+        the call. A superconducting Nambu Hamiltonian is refused, see
+        chitk.channelchi.refuse_pole_scan"""
         from . import chi
         return chi.rpa_kernel_poles(self,**kwargs)
     def get_magnon_bands(self,method="rpa",**kwargs):
@@ -492,10 +499,15 @@ class Hamiltonian():
         (the Sx,Sy,Sz channel used by get_spinchi_full/get_iets_ldos) on a
         frequency grid, and works for metals as well as insulators. For an
         interaction that couples each site only to itself (a Hubbard U)
-        the kernel is built with the site-basis vertex, which is exact
-        there for the transverse response; for one that couples different sites it is the pair-basis
-        ladder of method="pair", with the frequency grid, broadening and
-        k-mesh defaults of "rpa" (see chitk.spinchi._use_pair_basis).
+        the kernel is the one of the spin and the charge of every site
+        together, and the zeros whose mode is mostly spin are returned:
+        the transverse magnons, and the longitudinal modes of a
+        magnetized state in which the spin moves more than the charge
+        (chitk.spinchi.magnon_bands);
+        for one that couples different sites it is the pair-basis
+        ladder of method="pair", with the broadening and k-mesh defaults
+        of "rpa" and 100 frequencies from 0 to 3 (see
+        chitk.spinchi._use_pair_basis).
 
         method="pair" sums the same ladder as "rpa" but in the basis of
         the interaction's pair index, where the rung of a neighbour-shell
@@ -515,15 +527,19 @@ class Hamiltonian():
         h.V alone does not have. An Ising h.V with no H.Vchannels, e.g. a
         hand-built matrix, raises ValueError, since nothing says whether
         that transverse part belongs to it (SzSz, SxSx and SySy record
-        theirs, as an anisotropic exchange). "tdhf" needs the same k-mesh
-        the mean field was converged on, and by default a gapped reference -- pass metal=True for an
-        itinerant magnet, which decides the occupied and empty sets per
+        theirs, as an anisotropic exchange). The three methods sum over
+        the k-mesh the mean field was converged on, h.nk, when nk is not
+        given, and raise ValueError for another nk, since the Goldstone
+        mode is exact on that mesh only. "tdhf" needs by default a gapped
+        reference -- pass metal=True for an itinerant magnet, which decides the occupied and empty sets per
         k-point instead. For "tdhf" and "pair", and for "rpa" with an
         interaction between sites, channel= picks the spin-flip channel:
         "acoustic" (the default, with the Goldstone mode), "exchange" (the
         other one, with the gapped exchange mode of a ferrimagnet), "both"
         or "all" (the whole pair basis). The frequency scans of "pair" and
-        "rpa" read the names at positive frequency. See
+        "rpa" read the names at positive frequency, and their default
+        grids start at zero: 0 to 1 for "pair", and 0 to 3 for "rpa" with
+        an interaction between sites. See
         bsetk.spinflip.magnon_bands_tdhf and chitk.pairchi.pair_rpa_poles."""
         import importlib
         module,name = _MAGNON_BAND_METHODS[magnon_band_method(method)]
@@ -569,13 +585,20 @@ class Hamiltonian():
         return bse.goldstone_residual(self,**kwargs)
     def get_densitychi_RPA(self,**kwargs):
         """Density (charge) RPA response function for a V1/V2/V3/U/Vr
-        neighbor-shell density-density interaction"""
+        neighbor-shell density-density interaction. U=None is the onsite
+        U of the mean-field loop of this Hamiltonian, which is dressed in
+        the charge and the spin together, and on a Nambu Hamiltonian in
+        the onsite pairing too, so that the response is the derivative of
+        the loop and a superconductor conserves the charge; see
+        chitk.densitychi.densitychi_RPA"""
         from . import chi
         return chi.densitychi_RPA(self,**kwargs)
     def get_plasmon_bands(self,**kwargs):
         """Return the plasmon/charge-order bands: the poles of the density
         RPA kernel for a V1/V2/V3/U/Vr neighbor-shell density-density
-        interaction, scanned along a q-path"""
+        interaction, scanned along a q-path, with the onsite U of
+        get_densitychi_RPA. A superconducting Nambu
+        Hamiltonian is refused, see chitk.channelchi.refuse_pole_scan"""
         from . import chi
         return chi.plasmon_bands(self,**kwargs)
     def get_bse(self,**kwargs):
@@ -678,6 +701,38 @@ class Hamiltonian():
         # other Hamiltonian
         self.filling = None
         self.filling_nk = None
+        # what the mean-field loop that made this Hamiltonian held: True
+        # for one filling (the loop searched its chemical potential),
+        # False for a given chemical potential (fermi=), None for a
+        # Hamiltonian from no loop and for a loop that holds something
+        # else (a filling per site, the Kondo and the Anderson lattice).
+        # The dressed responses of a state that held its filling hold the
+        # number of electrons too, see chitk.channelchi.holds_number
+        self.holds_filling = None
+        # how the mean-field loop that made this Hamiltonian summed its
+        # density matrix over the Brillouin zone, its integration= ("ed",
+        # the sum over the uniform k-mesh, "triangle", "qtci", "kpm",
+        # "ultracell"); None for a Hamiltonian from no loop and for a loop
+        # with its own responses (the Kondo and the Anderson lattice). The
+        # dressed response of a superconductor conserves the charge only
+        # after a loop that sums over every state of the uniform k-mesh,
+        # see chitk.channelchi.require_grid_sum. Creating the Nambu spinor
+        # clears the record of a loop of the normal state
+        # (superconductivity.turn_nambu): that loop converged no pairing,
+        # and one added afterwards is set by hand
+        self.integration = None
+        # what the state of that loop is, written when the loop ends
+        # (scftk.superscf.record_loop_state): whether it ended with a
+        # condensate, and whether its density matrix kept only the states
+        # inside an energy cut (the ultracell with emax= or window=).
+        # None for a Hamiltonian from no loop
+        self.condensate = None
+        self.energy_cut = None
+        # the error of the matrix elements, in units of energy: a
+        # mean-field loop writes scftk.superscf.loop_error. None for a
+        # Hamiltonian built from its terms, exact up to rounding. Read by
+        # htk.symmetry.has_time_reversal_symmetry
+        self.matrix_error = None
         self.is_sparse = False
         self.is_multicell = False # for hamiltonians with hoppings to several neighbors
         self.hopping_dict = {} # hopping dictonary
@@ -687,15 +742,14 @@ class Hamiltonian():
         if not geometry is None:
     # dimensionality of the system
           self.dimensionality = geometry.dimensionality 
-          self.geometry = geometry # add geometry object
+          # a copy, so a change of the geometry given does not reach here
+          self.geometry = geometry.copy()
           self.num_orbitals = len(geometry.x)
     def get_hk_gen(self,**kwargs):
         """ Generate kdependent hamiltonian"""
         #if self.is_multicell:
         out = multicell.hk_gen(self,**kwargs) # for multicell
        # else: out = hk_gen(self) # for normal cells
-        from .htk.canonicalphase import canonical_unitary
-#        return canonical_unitary(self,out)
         return out
 
     def has_time_reversal_symmetry(self):
@@ -725,15 +779,12 @@ class Hamiltonian():
       def f(k=[0.,0.,0.],e=0.0,inv=False):
           hk = hkgen(k) # get matrix
           if canonical_phase: # use a Bloch phase in all the sites
-              if not getattr(self.geometry, "has_fractional", False): self.geometry.get_fractional()
-              frac_r = self.geometry.frac_r # fractional coordinates
-              # start in zero
-              U = np.diag([self.geometry.bloch_phase(k,r) for r in frac_r])
-              U = np.array(U) # this is without .H
-              # increase the space if necessary
-              U = self.spinless2full(U,is_hamiltonian=False) 
-              Ud = algebra.dagger(U) # dagger
-              hk = Ud@hk@U
+              from .topologytk.green import canonical_phases
+              u = canonical_phases(self,k) # U = diag(u), see there
+              if algebra.issparse(hk): # keep the storage
+                  from scipy.sparse import diags
+                  hk = diags(np.conj(u))@hk@diags(u)
+              else: hk = np.conj(u)[:,None]*np.asarray(hk)*u[None,:]
           if operator is not None: 
               hk = algebra.dagger(operator)@hk@operator # project
           if not self.is_sparse: # dense Hamiltonians
@@ -914,7 +965,13 @@ class Hamiltonian():
     def add_exchange(self,m): self.add_magnetism(m)
     def turn_spinful(self,**kwargs):
         from .htk.mode import turn_spinful
+        from .htk.supercell import drop_interaction
+        was_spinful = self.has_spin
         turn_spinful(self,**kwargs)
+        # a spinless interaction has no single spinful image: the onsite
+        # V_ii n_i n_i of spinless fermions is a one-body term, while
+        # spinful it would also couple n_up n_dn
+        if not was_spinful: drop_interaction(self)
     def remove_spin(self,channel="up"):
       """Removes spin degree of freedom"""
       if self.check_mode("spinless"): return # do nothing
@@ -927,6 +984,9 @@ class Hamiltonian():
           def f(m): return des_spin(m,component=c)
           self.modify_hamiltonian_matrices(f) # modify the matrices
           self.has_spin = False # set to spinless
+          # one spin channel of an interaction is another interaction
+          from .htk.supercell import drop_interaction
+          drop_interaction(self)
       else:
           raise NotImplementedError("remove_spin is not implemented for "
                   "Hamiltonians with the electron-hole (Nambu) degree of "
@@ -1058,6 +1118,13 @@ class Hamiltonian():
             # into Vinteraction's get_dm, which accepts the names of
             # scftk.densitydensity.get_integration_names() ("ed", "qtci",
             # "triangle")
+            if kwargs.pop("collinear",False): # only VJinteraction has it
+                from . import check
+                check.require_spin(self,"collinear=True")
+                raise NotImplementedError("collinear=True is only built "
+                        "for integration=\"ed\", which diagonalizes H(k); "
+                        "integration=%r takes its density matrix another "
+                        "way. Drop collinear=True" % (integration,))
             if checkclass.is_iterable(kwargs.get("filling")) and not self.has_spin:
                 from . import check # a per-site filling needs VJinteraction
                 check.require_spin(self,"a per-site (array) filling "
@@ -1221,7 +1288,12 @@ class Hamiltonian():
     def add_orbital_magnetic_field(self,*args,**kwargs):
         self.add_peierls(*args,**kwargs)
     def add_inplane_bfield(self,**kwargs):
-        """Add in-plane magnetic field"""
+        """Add an in-plane magnetic field of strength b, in flux quanta
+        per unit area as in add_peierls, at the in-plane angle phi (in
+        units of pi). With the sign convention of add_peierls (the field is
+        -curl A) the field vector is -b (cos(phi pi), sin(phi pi), 0), and
+        a bond at the height z picks up the Peierls phase 2 pi b z per unit
+        of its length normal to the field (peierls.add_bfield)"""
         from .peierls import add_inplane_bfield
         add_inplane_bfield(self,**kwargs)
     def align_magnetism(self,vectors=None):
@@ -1343,7 +1415,8 @@ class Hamiltonian():
         return self.get_vev(operator=operator,**kwargs)
     def get_1dh(self,k=0.0):
         """Return the 1d Hamiltonian along a2 at the momentum k along a1,
-        a number or a one-element list"""
+        a number or a one-element list. Its geometry has the a2 of the 2d
+        lattice as the lattice vector a1 of the chain"""
         if self.is_multicell: # not implemented
             self = self.get_no_multicell() # return the no multicell Hamiltonian
         if not self.dimensionality==2:
@@ -1358,7 +1431,15 @@ class Hamiltonian():
         hout.intra = intra # store
         hout.inter = inter # store
         hout.dimensionality = 1 # one dimensional
-        hout.geometry.dimensionality = 1 # one dimensional
+        from . import sculpt
+        g = hout.geometry
+        g.dimensionality = 1 # one dimensional
+        g.a1,g.a2 = g.a2,-g.a1 # the chain runs along a2 of the 2d lattice
+        g.celldis = np.sqrt(g.a1.dot(g.a1)) # length of the cell
+        # the cell is no longer a supercell of the 2d primal one
+        g.primal_geometry = None
+        sculpt.drop_supercell_record(g)
+        g.get_fractional() # and the reciprocal vectors
         return hout
     def get_multicell(self):
         """Return a multicell copy of the Hamiltonian, a new object even
@@ -1576,8 +1657,23 @@ def set_finite_system(hin,n=1,periodic=False):
   # branches below tested it, so both were false by construction and
   # periodic=True silently built an open cluster
   dim = h.dimensionality # the dimensionality being collapsed
+  # the interaction follows the hoppings: an open cluster keeps the cell
+  # (0,0,0) only, and a periodic one folds the images of every cell onto it
+  from .htk.supercell import map_interaction
+  if periodic:
+      def fold(v):
+          out = 0
+          for m in v.values(): out = out + m
+          return {(0,0,0):out}
+      map_interaction(h,fold)
+  else: map_interaction(h,lambda v: {d:m for d,m in v.items()
+      if d==(0,0,0)})
   h.dimensionality = 0 # put dimensionality = 0
   h.geometry.dimensionality = 0 # put dimensionality = 0
+  # a 3d Hamiltonian is always multicell, and a finite one has no hoppings
+  # to other cells
+  h.is_multicell = False
+  h.hopping = []
   if periodic: # periodic boundary conditions
     if dim == 1:
       h.intra = h.intra + h.inter + dagger(h.inter)
@@ -1606,6 +1702,15 @@ def shift_fermi(h,fermi):
       else:
           raise ValueError("a site-dependent Fermi energy needs one value per "
                   "site")
+    elif not callable(fermi) and not h.has_eh:
+      # the same shift on every orbital, the sum spinless2full gives for a
+      # normal Hamiltonian. A sparse identity keeps the result of the sum
+      # as before, a numpy.matrix for a dense intra and a sparse matrix for
+      # a sparse one, without building the spinful matrix each time; this
+      # runs once per iteration of a mean-field loop
+      from scipy.sparse import identity
+      h.intra = h.intra + fermi*identity(h.intra.shape[0],format="csc")
+      return
     else:
       rc = [i for i in range(n)]  # index
       datatmp = [] # data

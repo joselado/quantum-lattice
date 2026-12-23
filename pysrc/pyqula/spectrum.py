@@ -28,10 +28,31 @@ from .fermisurfacetk.singlefs import fermi_surface
 from .bandstructure import braket_wAw
 
 
+def _states_by_side(m,nindex):
+  """The eigenpairs of the sparse m nearest to zero, enough of them to
+  hold the bands nindex counted from zero on each side (1 is the first one
+  above, -1 the first one below). The states nearest to zero do not split
+  evenly between the two sides, at a level on zero or in a metal, so the
+  request is doubled until each side asked for has its bands"""
+  from scipy.sparse import csc_matrix
+  m = csc_matrix(m) ; n = m.shape[0]
+  nabove = max([i for i in nindex if i>0],default=0)
+  nbelow = max([-i for i in nindex if i<0],default=0)
+  kk = 2*max(nabove,nbelow,1)
+  while True:
+      if kk>=n-1: evals,waves = algebra.eigh(m) # every state
+      else: evals,waves = algebra.partial_eigh(m,kk,sigma=0.0)
+      if kk>=n-1 or (np.sum(evals>0.0)>=nabove
+              and np.sum(evals<=0.0)>=nbelow): return evals,waves
+      kk = 2*kk
+
+
 def selected_bands2d(h,output_file="BANDS2D_",nindex=[-1,1],
                nk=50,nsuper=1,reciprocal=True,
                operator=None,k0=[0.,0.],write=None):
-  """ Calculate a selected bands in a 2d Hamiltonian"""
+  """ Calculate a selected bands in a 2d Hamiltonian. Inside a degenerate
+  level the first operator fixes the basis and the next ones split what
+  is left, as in get_bands (operatortk.degenerate.resolve)"""
   write = filewrite.resolve(write,True) # the call, else the global switch
   if h.dimensionality!=2: # continue if two dimensional
       raise ValueError("selected_bands2d is only for 2d Hamiltonians")
@@ -44,6 +65,7 @@ def selected_bands2d(h,output_file="BANDS2D_",nindex=[-1,1],
   # setup the operator, resolving names as get_bands does: a bare string
   # used to reach op.braket and raise AttributeError
   operator = [h.get_operator(o) for o in operator2list(operator)]
+  from .operatortk import degenerate
   rows = [[] for i in nindex] # kx, ky, energy and operators, per band
   xys = [(x,y) for x in kxs for y in kys] # all kpoint pairs
   ks = np.array([np.array(R)@np.array([x,y,0.]) for (x,y) in xys]) # change of basis
@@ -53,8 +75,10 @@ def selected_bands2d(h,output_file="BANDS2D_",nindex=[-1,1],
     es_batch,ws_batch = peigh(hks) # batched numba eigh
   for ik,(x,y) in enumerate(xys):
       if not h.is_sparse: evals,waves = es_batch[ik],ws_batch[ik] # eigenvalues
-      else: evals,waves = algebra.partial_eigh(hk_gen(ks[ik]),
-              max(np.abs(nindex))*2,sigma=0.0) # orthonormal, whole levels
+      else: evals,waves = _states_by_side(hk_gen(ks[ik]),nindex)
+      # a degenerate level in the basis the operators fix, as get_bands
+      # does, so that the values do not depend on the basis of eigh
+      waves = degenerate.resolve(operator,evals,waves,k=ks[ik])
       waves = waves.transpose() # transpose
       epos,wfpos = [],[] # positive
       eneg,wfneg = [],[] # negative
@@ -245,19 +269,29 @@ def real_space_vev(h,operator=None,nk=1,nrep=3,name="REAL_SPACE_VEV.OUT",
 
 def total_energy(h,nk=10,nbands=None,use_kpm=False,random=False,
         kp=None,mode="mesh",tol=1e-1,fermi=0.0):
-  """Return the total energy.
+  """Return the total energy per unit cell, the mean over one Brillouin
+  zone of the energy of the occupied states: on a k-mesh of nk points per
+  direction (mode="mesh"), on nk random k-points (mode="random"), or with
+  an adaptive integration to the tolerance tol (mode="integrate", 1d and
+  2d). A list of k-points kp, in units of the reciprocal lattice vectors,
+  replaces the k-points of the mesh and random modes.
 
   For a non-Hermitian Hamiltonian this is the real part of the sum of the
   complex eigenvalues whose real part lies below fermi, the real part of
   the biorthogonal expectation value of H in the state that
   densitymatrix.biorthogonal_dm describes, on the k-mesh only"""
   mode = keywords.canonical(mode,_TOTAL_ENERGY_MODES) # any case
+  if kp is not None and mode=="integrate":
+      raise ValueError("a list of k-points kp sets the k-points of "
+              "mode='mesh' or mode='random'; mode='integrate' chooses its "
+              "own, so give kp=None with it")
   if h.non_hermitian:
-      if h.has_eh or use_kpm or nbands is not None or mode!="mesh":
+      if (h.has_eh or use_kpm or nbands is not None or mode!="mesh"
+              or kp is not None):
           raise NotImplementedError("the total energy of a non-Hermitian "
             "Hamiltonian is only implemented for a normal-state "
             "Hamiltonian, by diagonalizing it fully on the k-mesh "
-            "(mode='mesh', nbands=None, use_kpm=False)")
+            "(mode='mesh', nbands=None, use_kpm=False, kp=None)")
       from .klist import kmesh
       es = densitymatrix.nonhermitian_eigenvalues(h,nk=nk).real
       return np.sum(es[es<fermi])/len(kmesh(h.dimensionality,nk=nk))
@@ -302,39 +336,49 @@ def total_energy(h,nk=10,nbands=None,use_kpm=False,random=False,
           fermi=fermi),hk) # the states below fermi, as the diagonalization
     else: # conventional diagonalization
       if nbands is None: vv = algebra.eigvalsh(hk) # diagonalize k hamiltonian
-      else: 
-          vv = algebra.partial_eigh(hk,min(4*nbands,hk.shape[0]),sigma=0.0,
-                  return_eigenvectors=False)
-          vv = -np.sort(-(vv[vv<fermi])) # negative eigenvalues
-          vv = vv[0:nbands] # get the negative eigenvlaues closest to EF
+      else:
+          # the nbands states just below the Fermi energy, from the states
+          # nearest to it. They used to be the 4*nbands states nearest to
+          # zero, which for a Fermi energy away from zero hold too few of
+          # the states below it, or none; the request is now around the
+          # Fermi energy, and doubled until it holds them
+          kk = 4*nbands
+          while True:
+              if kk>=hk.shape[0]-1: vv = algebra.eigvalsh(hk) # every state
+              else: vv = algebra.partial_eigh(hk,kk,sigma=fermi,
+                      return_eigenvectors=False)
+              vv = -np.sort(-(vv[vv<fermi])) # below, the highest first
+              if len(vv)>=nbands or kk>=hk.shape[0]-1: break
+              kk = 2*kk
+          vv = vv[0:nbands] # the ones closest to the Fermi energy
       return eh_energy(np.sum(vv[vv<fermi]),hk) # sum energies below fermi energy
   # compute energy using different modes
-  if mode in ("mesh","random") and not use_kpm and nbands is None:
-    # dense, plain-diagonalization case: batch all k-points into one
-    # numba eigh call instead of pcall-ing algebra.eigvalsh per k-point
-    from .htk.eigenvectors import peigvalsh, hk_matrix_batch
+  if mode in ("mesh","random") and kp is None: # the k-points of the mean
     if mode=="mesh":
       from .klist import kmesh
       kp = kmesh(h.dimensionality,nk=nk)
     else: # random
       kp = [np.random.random(3) for i in range(nk)] # random points
+  if mode in ("mesh","random") and not use_kpm and nbands is None:
+    # dense, plain-diagonalization case: batch all k-points into one
+    # numba eigh call instead of pcall-ing algebra.eigvalsh per k-point
+    from .htk.eigenvectors import peigvalsh, hk_matrix_batch
     mats = hk_matrix_batch(f,kp) # H(k) batch, densified
     es_batch = peigvalsh(mats) # (nk,n) eigenvalues
     etot = np.mean([eh_energy(np.sum(es[es<fermi]),m)
             for (es,m) in zip(es_batch,mats)]) # compute total energy
-  elif mode=="mesh":
-    from .klist import kmesh
-    kp = kmesh(h.dimensionality,nk=nk)
+  elif mode in ("mesh","random"):
     etot = np.mean(parallel.pcall(enek,kp)) # compute total energy
-  elif mode=="random":
-    kp = [np.random.random(3) for i in range(nk)] # random points
-    etot = np.mean(parallel.pcall(enek,kp)) # compute total eenrgy
   elif mode=="integrate":
+    # one Brillouin zone, k in [0,1) per direction, whose volume is 1, so
+    # the integral is the mean; it used to run over [-1,1], two zones per
+    # direction, and the k-point reached the generator as a bare float
     from scipy import integrate
     if h.dimensionality==1: # one dimensional
-        etot = integrate.quad(enek,-1.,1.,epsabs=tol,epsrel=tol)[0]
+        etot = integrate.quad(lambda k: enek([k,0.,0.]),0.,1.,
+                epsabs=tol,epsrel=tol)[0]
     elif h.dimensionality==2: # two dimensional
-        etot = integrate.dblquad(lambda x,y: enek([x,y]),-1.,1.,-1.,1.,
+        etot = integrate.dblquad(lambda y,x: enek([x,y,0.]),0.,1.,0.,1.,
                 epsabs=tol,epsrel=tol)[0]
     else:
         raise NotImplementedError("the integrated total energy is only "
@@ -594,13 +638,13 @@ def get_filling_spinful_nambu(h,nk=10,T=None,**kwargs):
     of electron states per unit cell (2 per site, up and down), so that a
     half filled system gives 0.5 like everywhere else in the library."""
     from . import operators
-    pe = np.array(operators.get_electron(h).todense()) # electron projector
+    pe = operators.get_electron(h) # electron projector, sparse
     (es,ws) = h.get_eigenvectors(nk=nk,**kwargs) # eigenvalues and vectors
-    fac = 1./(nk**h.dimensionality) # number of kpoints
+    ws = np.array(ws) # one state per row
+    fac = h.intra.shape[0]/len(es) # one over the number of kpoints in hand
     occ = _occupations(es,_filling_temperature(h,T)) # occupations
-    ne = 0.0 # number of electrons per unit cell
-    for (o,w) in zip(occ,ws): # loop over states
-        if o>0.: ne += o*np.conjugate(w).dot(pe@w).real # electron weight
+    we = np.real(np.sum(np.conjugate(ws)*(pe@ws.T).T,axis=1)) # electron weights
+    ne = np.sum(occ*we) # number of electrons per unit cell
     nstates = h.intra.shape[0]//2 # electron states per unit cell
     return ne*fac/nstates # return the filling
 
@@ -613,13 +657,19 @@ def get_filling(h,T=None,**kwargs):
     not produced by a self-consistent loop is counted with a step at zero
     energy. A level the loop filled in part keeps the occupation the loop
     gave it, at any T (temperaturetk.occupations), so a state converged
-    at filling 0.3 gives 0.3 also at T=0"""
+    at filling 0.3 gives 0.3 also at T=0. This holds on the k-mesh of the
+    loop. A loop with integration="triangle" or "qtci" is counted there
+    with its own simplex weights, and that mesh is the default nk of its
+    state (temperaturetk.occupations.loop_simplex)"""
     if h.check_mode("spinful_nambu"): # Nambu
         return get_filling_spinful_nambu(h,T=T,**kwargs)
     else:
-        es = np.array(eigenvalues(h,**kwargs)) # eigenvalues
         T = _filling_temperature(h,T)
-        from .temperaturetk.occupations import loop_occupations
+        from .temperaturetk.occupations import loop_occupations, loop_simplex
+        if set(kwargs)<={"nk"}: # the simplex weights of the loop, if any
+            found = loop_simplex(h,T=T,nk=kwargs.get("nk"))
+            if found is not None: return float(found[2])
+        es = np.array(eigenvalues(h,**kwargs)) # eigenvalues
         ref = loop_occupations(h,T) # the occupations of the loop, if any
         if ref is not None: occ = ref.occupations(es)
         else: occ = _occupations(es,T) # occupations

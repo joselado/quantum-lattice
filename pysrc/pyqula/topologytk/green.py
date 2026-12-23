@@ -38,6 +38,38 @@ def berry_green_generator(f,k=[0.,0.,0.],dk=1e-4,operator=None,
 
 
 
+def canonical_phases(h,k):
+  """The diagonal u of the canonical Bloch gauge at k, as a vector:
+  H_can(k) = U^dagger H(k) U with U = diag(u), the gauge of
+  h.get_gk_gen(canonical_phase=True). The phase of every orbital comes
+  from the position of its site, not from the cell the site is folded
+  into, so the canonical gauge is the same for any choice of the cell"""
+  g = h.geometry
+  if not getattr(g,"has_fractional",False): g.get_fractional()
+  u = np.array([g.bloch_phase(k,r) for r in g.frac_r])
+  u = h.spinless2full(np.diag(u),is_hamiltonian=False) # every orbital
+  return np.asarray(algebra.todense(u)).diagonal().copy()
+
+
+def canonical_operator(h,operator):
+  """operator(m,k=k) of the cell gauge of h.get_hk_gen() moved to the
+  canonical gauge of h.get_gk_gen(canonical_phase=True), U^dagger O U.
+  An operator that is diagonal in the sites commutes with U and is the
+  same in both. One that is not, such as the valley operator, a
+  second-neighbor hopping, changes in the cell gauge with the cell each
+  site is folded into, while the canonical Green's function does not, so
+  their product depended on the choice of the cell. On the twisted
+  bilayer of m0=9 with its right-handed cell, the valley Berry density at
+  K differed from minus the one of the left-handed cell of the same
+  crystal by 0.10 on a maximum of 0.28, where without the operator it
+  is minus it to 1e-7"""
+  if operator is None: return None
+  def op(m,k=None):
+      u = canonical_phases(h,k)
+      return np.conj(u)[:,None]*operator(u[:,None]*m,k=k)
+  return op
+
+
 def berry_green(f,emin=-10.0,k=[0.,0.,0.],ne=100,dk=1e-4,operator=None,gI=None):
   """Return the Berry curvature using Green functions. This function
   integrated the Green's function expression using complex integration"""
@@ -164,65 +196,102 @@ def berry_green_kfunction(h,delta=1e-3,operator=None,dk=1e-4):
 
 
 
-def berry_operator(h,delta=1e-1,**kwargs):
-    """Return ap operator that computes the Berry curvature for a certain
-    wavefunction"""
+def bloch_derivatives(hk,k,dk=1e-4):
+  """H(k) and its central-difference derivatives along k1 and k2, in
+  reduced coordinates. H(k) is smooth on the scale of the Brillouin zone,
+  so a fixed step is exact to dk^2, whatever the broadening of the Green's
+  function built from it"""
+  k = np.array(k,dtype=float)
+  dx = np.array([dk,0.,0.]) ; dy = np.array([0.,dk,0.])
+  h0 = hk(k)
+  dhx = (hk(k+dx) - hk(k-dx))/(2.*dk)
+  dhy = (hk(k+dy) - hk(k-dy))/(2.*dk)
+  return h0,dhx,dhy
+
+
+def berry_operator(h,delta=1e-1,dk=1e-4,**kwargs):
+    """Return an operator that computes the Berry curvature for a certain
+    wavefunction, B(k,e)*delta applied on it, with
+
+      B(k,e) = [G dHx G dHy G - G dHy G dHx G]/(2 pi),  G = (e+i delta-H(k))^-1
+
+    which is dG = G dH G put in -dxG G^-1 dyG + dyG G^-1 dxG. Only G at k
+    enters, so no Green's function is differenced in k and the error does
+    not grow as delta goes to zero. On an eigenstate at its own energy,
+    delta*Re<n|B|n> tends to Omega_n/(2 pi), the curvature of
+    topology.berry_curvature, so its mean over the Brillouin zone on the
+    occupied states is the Chern number of h.get_chern(). The raw
+    real-axis integrand of berry_green_generator has the opposite sign,
+    as dOmega_dE_generator notes"""
     if h.dimensionality!=2:
         raise ValueError("the Berry operator is only defined for 2d "
                 "Hamiltonians")
     h = h.copy()
     hk = h.get_hk_gen() # get generator
-    gk = h.get_gk_gen(delta=delta) # get generator
-    # The Green mode has some numerical instability,
-    # this should be further checked later
     if not h.is_sparse: # dense Hamiltonians
-        def gI(e=0.,k=[0.,0.,0.]): # exact inverse Green's function, no extra inversion
-            return gk(e=e,k=k,inv=True)
-        def bk(k):
-            return berry_green_generator(gk,k=k,dk=delta/100,
-                    full=True,gI=gI,**kwargs)
+        hkd = lambda k: algebra.todense(hk(k))
+        def bk(k,e): # the matrix B(k,e)
+            return berry_green_matrix(hkd,k,e,delta,dk=dk,**kwargs)
         def outf(w,k=[0.,0.,0.],e=None):
             # B(k,e) is linear at a fixed energy e; on one state without
             # e, the energy of the state
             if e is None: e = algebra.braket_wAw(w,hk(k)).real
-            Be = bk(k)(e)
+            Be = bk(k,e)
             Be = (Be + algebra.dagger(Be))/2. # Hermitian
             o = Be@(delta*w) # Berry curvature
             return o # return a vector
         return outf
     else:
-        def gI(**kwargs): # workaround for inverse of Green's function
-            return gk(**kwargs,inv=True) # make the inverse
-        def bk(k): return berry_green_generator_sparse(gk,k=k,gI=gI,**kwargs)
+        operator = kwargs.pop("operator",None) # applied to B w, see below
         def outf(w,k=[0.,0.,0.],e=None):
             if e is None: e = algebra.dot(w,hk(k)@w).real # see above
-            w2 = bk(k)(e)@(delta*w) # Operator times WF
+            # B(k,e) has no matrix, it is applied to w (a vector, or a
+            # block of columns for a degenerate level) with linear solves
             # to think, perhaps this should be <v|B|v>|v>
             # currently it is B|v>
             # (this does not change the expectation value though)
-            return w2 # return a vector
+            # the dense branch takes the Hermitian part of O(B); here O(B) w
+            # is applied to w with no matrix B. A composite operator V B sz
+            # (get_matrix_operator) carries its factors and acts as
+            # V(B(sz w)); any other operator acts on the left, O(B w). The
+            # real expectation value is the one of the dense branch
+            right = getattr(operator,"right",None)
+            left = getattr(operator,"left",operator)
+            v = delta*w if right is None else right@(delta*w)
+            o = berry_green_apply_sparse(hk,k,e,delta,v,dk=dk,**kwargs)
+            if left is not None: o = left(o,k=k)
+            return o
         return outf
 
 
+def berry_green_matrix(hk,k,e,delta,dk=1e-4,operator=None):
+  """The matrix B(k,e) of berry_operator for a dense Bloch Hamiltonian,
+  G dHx G dHy G - G dHy G dHx G over 2 pi. operator, if given, is applied
+  as operator(B,k=k), as in berry_green_generator"""
+  h0,dhx,dhy = bloch_derivatives(hk,k,dk=dk)
+  iden = np.identity(h0.shape[0],dtype=np.complex128)
+  g = np.linalg.inv((e+1j*delta)*iden - h0) # Green's function
+  a = g@dhx ; b = g@dhy
+  om = (a@b - b@a)@g
+  if operator is not None: om = operator(om,k=k)
+  return om/(2.*np.pi)
 
 
-def berry_green_generator_sparse(f,k=[0.,0.,0.],
-        dk=1e-4,gI=None):
-  """Function that returns the energy resolved Berry curvature"""
-  k = np.array(k) # set as array
-  dx = np.array([dk,0.,0.])
-  dy = np.array([0.,dk,0.])
-  def fint(e): # function to return
-    gxp = f(e=e,k=k+dx) # compute at this k and this energy
-    gxm = f(e=e,k=k-dx) # compute at this k and this energy
-    gyp = f(e=e,k=k+dy) # compute at this k and this energy
-    gym = f(e=e,k=k-dy) # compute at this k and this energy
-    # Now apply the formula
-    gI0 = gI(e=e,k=k) # inverse of the Green function
-    # the derivative of g^-1 is -g^-1*g'*g^-1
-    omega = -(gxp-gxm)@gI0@(gyp-gym) + (gyp-gym)@gI0@(gxp-gxm)
-    return omega/(4.*dk*dk*2.*np.pi) # return the full matrix
-  return fint # return the function
+def berry_green_apply_sparse(hk,k,e,delta,w,dk=1e-4):
+  """B(k,e) w for a sparse Bloch Hamiltonian, with B(k,e) of
+  berry_operator, from one sparse factorization of e+i delta-H(k) and four
+  solves: G dHx G dHy G w - G dHy G dHx G w, over 2 pi"""
+  from scipy.sparse import identity, csc_matrix
+  from scipy.sparse.linalg import splu
+  h0,dhx,dhy = bloch_derivatives(hk,k,dk=dk)
+  a = csc_matrix(identity(h0.shape[0],dtype=np.complex128)*(e+1j*delta)
+          - h0)
+  lu = splu(a)
+  w = np.asarray(w,dtype=np.complex128)
+  u = lu.solve(w) # G w
+  gy = lu.solve(np.asarray(dhy@u)) # G dHy G w
+  gx = lu.solve(np.asarray(dhx@u)) # G dHx G w
+  return lu.solve(np.asarray(dhx@gy - dhy@gx))/(2.*np.pi)
 
 
 
@@ -254,7 +323,9 @@ def dOmega_dE_generator(h,operator=None,delta=0.02,dk=None):
   chern_density by 0.07 at delta=0.05
   (future_development/guide_figures_followups.md)"""
   if dk is None: dk = default_dk(delta)
+  h = dense_hamiltonian(h,"dOmega/dE")
   gf = h.get_gk_gen(delta=delta,canonical_phase=True) # green function generator
+  operator = canonical_operator(h,operator) # in the gauge of gf
   def gI(e=0.,k=[0.,0.,0.]): # exact inverse Green's function, no extra inversion
       return gf(e=e,k=k,inv=True)
   # Return dOmega/dE
@@ -286,6 +357,8 @@ def dOmega_dE_vertical(h,x,ks,operator=None,delta=0.02,dk=None,nodes=8):
   if dk is None: dk = default_dk(delta)
   ys,ws = np.polynomial.legendre.leggauss(nodes)
   ys = (ys+1.)*delta/2. ; ws = ws*delta/2. # from [-1,1] to [0,delta]
+  h = dense_hamiltonian(h,"dOmega/dE")
+  operator = canonical_operator(h,operator) # in the gauge of gf
   out = 0.
   for (y,w) in zip(ys,ws): # loop over the imaginary parts
       gf = h.get_gk_gen(delta=y,canonical_phase=True) # G(x+iy)
@@ -314,7 +387,9 @@ def berry_green_rmap_kpoint(h,emin=None,k=[0.,0.,0.],
     one value per orbital, either integrated up to the Fermi energy
     (integral=True) or at a single energy (integral=False)"""
     from ..integration import integrate_matrix
+    h = dense_hamiltonian(h,"the spatially resolved Berry curvature")
     f = h.get_gk_gen(delta=delta,canonical_phase=True) # green function generator
+    operator = canonical_operator(h,operator) # in the gauge of f
     fgreen = berry_green_generator(f,k=k,dk=dk,operator=operator,full=True)
     # No minimum energy provided
     if emin is None and integral:
@@ -337,4 +412,7 @@ def berry_green_rmap_kpoint(h,emin=None,k=[0.,0.,0.],
       out = integrate_matrix(fint2,xlim=[0.,1.],eps=eps)
       return (1j*out).imag # Berry curvature
     else: # evaluate at the fermi energy
-      return (1j*fint(energy)).imag # Berry curvature
+      # minus Re of the raw real-axis integrand, as in dOmega_dE_generator:
+      # the raw one has the opposite sign of the Wilson curvature, so the
+      # sum over the orbitals is dOmega/dE at this k and energy
+      return -(1j*fint(energy)).imag # Berry curvature
