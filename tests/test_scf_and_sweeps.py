@@ -211,3 +211,34 @@ def test_every_plotting_script_compiles_without_warnings():
         with warnings.catch_warnings():
             warnings.simplefilter("error")
             compile(source, path, "exec")
+
+
+def test_huge_island_is_rebuilt_only_for_its_own_fields(monkeypatch):
+    """The atoms picked on an island survive a change of a smearing, and go
+    when the island changes."""
+    m = import_mode("huge_0d")
+    activate(m)
+    builds = []
+    monkeypatch.setattr(m.handlers, "initialize", lambda q: builds.append(1))
+    m._ensure_initialized()
+    set_field(m, "smearing_local_dos", "0.07")
+    m._ensure_initialized()
+    assert len(builds) == 1
+    set_field(m, "island_size", "5")
+    m._ensure_initialized()
+    assert len(builds) == 2
+
+
+@pytest.mark.parametrize("mode", ["latticegas", "latticeising"])
+def test_edit_during_an_anneal_is_not_lost(mode, monkeypatch):
+    m = import_mode(mode)
+    activate(m)
+    set_field(m, "ntries", "50")
+    set_field(m, "n_snapshots", "3")
+    _quiet(m.run_anneal)
+    assert not m._needs_live_anneal()
+    write = m._write_configuration_frames
+    monkeypatch.setattr(m, "_write_configuration_frames",
+                        lambda *a: (write(*a), m.window._mark_dirty()))
+    _quiet(m.run_anneal)
+    assert m._needs_live_anneal()

@@ -107,6 +107,8 @@ def run_anneal():
   including the auto-run-on-Show-click / checkpoint pattern; see that
   function's docstring."""
   global _anneal_dirty_time
+  dirty_time = window.params_dirty_time() # before the run: a field edited while
+      # it goes on has to trigger another one
   m0 = get("magnetization")
   if not -1.0<=m0<=1.0:
     raise ValueError("Initial magnetization must be between -1 and 1 (got %r)" % m0)
@@ -131,7 +133,7 @@ def run_anneal():
   _write_configuration_frames(g,frames)
   _anneal_state.update(g=g,li=li,frames=frames,is_2d=is_2d,
       correlator_computed=False)
-  _anneal_dirty_time = window.params_dirty_time()
+  _anneal_dirty_time = dirty_time
 
 
 def _needs_live_anneal():

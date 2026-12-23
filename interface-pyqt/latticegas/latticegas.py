@@ -101,6 +101,8 @@ def run_anneal():
   own docstring), which calls this automatically only when needed (see
   _anneal_dirty_time)."""
   global _anneal_dirty_time
+  dirty_time = window.params_dirty_time() # before the run: a field edited while
+      # it goes on has to trigger another one
   filling = get("filling")
   if not 0.0<filling<1.0:
     raise ValueError("Filling must be strictly between 0 and 1 (got %r) - "
@@ -125,7 +127,7 @@ def run_anneal():
   _write_configuration_frames(g,frames)
   _anneal_state.update(g=g,lg=lg,frames=frames,is_2d=is_2d,
       correlator_computed=False)
-  _anneal_dirty_time = window.params_dirty_time()
+  _anneal_dirty_time = dirty_time
 
 
 def _needs_live_anneal():

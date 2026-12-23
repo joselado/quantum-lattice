@@ -308,7 +308,8 @@ modes call into):
   the fingerprint *before* the solve and writes it to
   `hamiltonian_scf.json` next to `hamiltonian.pkl`;
   `common.pickup_hamiltonian()` compares it with the page's current one and
-  re-solves if they differ. This replaced an edit-driven `_scf_dirty` flag,
+  re-solves if they differ. `huge_0d.py`'s `_ensure_initialized()` uses the
+  same `qtwrap.scf_fingerprint()` to decide whether to rebuild the island. This replaced an edit-driven `_scf_dirty` flag,
   which missed every change that does not come from typing: a value a
   handler writes with `qtwrap.modify()` (the sweep reused one solution at
   every point), a field edited while the solve ran, "Load results", and the
@@ -987,11 +988,9 @@ in this mode's UI at all. Every Show button calls `_ensure_annealed()`
 first, which calls `run_anneal()` automatically, but only if it's never
 run (`_anneal_dirty_time is None`) or a parameter has been edited since
 the last run (`_needs_live_anneal()`: `window.params_dirty_time()>
-_anneal_dirty_time` - the same edit-timestamp/dirty-flag primitive
-`huge_0d.py`'s `initialize()`/`_ensure_initialized()` already uses for
-its own "rebuild only if something changed" check). `run_anneal()`
-itself sets `_anneal_dirty_time = window.params_dirty_time()` as its
-last line, once everything else has succeeded - so a click that finds
+_anneal_dirty_time`). `run_anneal()` reads `window.params_dirty_time()`
+before the run, so that an edit made meanwhile counts, and stores it in
+`_anneal_dirty_time` as its last line, once everything else has succeeded - so a click that finds
 nothing changed just reuses the existing results instead of
 re-annealing.
 

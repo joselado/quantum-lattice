@@ -29,33 +29,29 @@ latticeterms.connect(qtwrap,lambda: getbox("lattice"),dimensionality=0) # hide h
 
 inipath = os.getcwd() # get the initial directory
 
-_initialized = False # whether initialize() has built a Hamiltonian yet
-                      # in this page's scratch folder
-_init_dirty_time = None # window.params_dirty_time() as of the last initialize()
+_built_for = None # the fields the island in this page's scratch folder was
+                   # built from, None before the first build
 
 def initialize():
-  global _initialized, _init_dirty_time
-  dirty_time = window.params_dirty_time() # before: a field edited while the
+  global _built_for
+  fingerprint = qtwrap.scf_fingerprint() # before: a field edited while the
       # Hamiltonian is built has to trigger another build
   handlers.initialize(qtwrap)
-  _initialized = True
-  _init_dirty_time = dirty_time
+  _built_for = fingerprint
 
 def _ensure_initialized():
   """Handlers below that read the saved Hamiltonian (handlers.
   load_hamiltonian(), which just hamiltonians.load()s a file from disk)
   need initialize() to have built one first, and need it rebuilt whenever
-  a form parameter has changed since - there used to be an explicit
+  the island or a term has changed since - there used to be an explicit
   "Initialize Hamiltonian" button for this, but forgetting to press it
   after changing a parameter silently ran the next calculation against
-  the stale Hamiltonian. window.params_dirty_time() (see qtwrap.py's
-  dirty-tracking, also used by save_state()/load_state() to decide which
-  result files are still valid) only advances on genuine user edits to a
-  form widget, never on a handler's own programmatic writes, so comparing
-  it against the value as of the last initialize() tells us exactly
-  whether a rebuild is needed - including the very first call, where
-  _initialized is still False."""
-  if not _initialized or window.params_dirty_time()>_init_dirty_time:
+  the stale Hamiltonian. The fields are compared by value with
+  scfterms.scf_fingerprint(), the same way common.pickup_hamiltonian()
+  decides whether a mean-field solution is current: it leaves out the
+  settings of the calculation tabs, so changing a smearing neither rebuilds
+  the island nor clears the atoms picked on it (handlers.initialize())."""
+  if _built_for is None or qtwrap.scf_fingerprint()!=_built_for:
     initialize()
 
 def show_ldos():  _ensure_initialized(); handlers.show_ldos(qtwrap)

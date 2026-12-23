@@ -43,7 +43,7 @@ The Terms in the Hamiltonian tab also shows a Fermi energy field, but this mode 
 
 ## Calculations
 
-There is no button to build the Hamiltonian: it is rebuilt by the first calculation after a field changes.
+There is no button to build the Hamiltonian: it is rebuilt by the first calculation after the geometry or a term changes.
 The calculation tabs are:
 
 - **Local DOS**: Compute DOS in certain atoms gives the DOS on a list of sites, by KPM, one curve per site next to their average. The sites are typed as indices, or picked with Select atoms. The fields are the number of Chebyshev polynomials, the energy cutoff, the number of energies and the smearing.
@@ -96,6 +96,6 @@ The Eigen mode with 100 waves takes about 3 s and gives the same edges, with mor
 - A movie of 100 energies costs 100 single shots, so reduce the number of energies first.
 - Haldane only appears for Honeycomb, and sublattice imbalance for Honeycomb and Lieb. A hidden term is off, so a sublattice imbalance or a Haldane value typed on Honeycomb is ignored on the other lattices.
 - The edge potential acts on the sites with fewer than three neighbors, and this is the true edge only on Honeycomb, where a bulk site has three. On Lieb it also takes every bulk site with two neighbors, so the potential acts on two thirds of the sites of the flake. On Square, Triangular and Kagome it takes the corners and only part of the edge. Check with Show edge atoms before using it on these lattices.
-- Any change of a field rebuilds the Hamiltonian at the next calculation, and this clears the sites picked with Select atoms and Select path. Pick them again after the change, since site indices belong to one island.
+- A change of the geometry or of a term rebuilds the Hamiltonian at the next calculation, and this clears the sites picked with Select atoms and Select path. Pick them again after the change, since site indices belong to one island. The settings of the calculation tabs, such as a smearing or an energy window, keep the island and the picked sites.
 
 Saving and loading results works as in every mode, see [Saving your work](../saving.md).
