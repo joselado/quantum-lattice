@@ -1,22 +1,17 @@
 #!/usr/bin/env python3
 
-from __future__ import print_function
 import numpy as np
 import matplotlib.pyplot as plt
 import sys
 
-from PySide6.QtWidgets import QDialog, QApplication, QPushButton, QVBoxLayout
+from PySide6.QtWidgets import QDialog, QApplication
 from PySide6.QtWidgets import QSlider
 from PySide6 import QtWidgets
 from PySide6.QtWidgets import QGridLayout
 from PySide6.QtCore import Qt
-from PySide6 import QtCore
 
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg as FigureCanvas
 from matplotlib.backends.backend_qtagg import NavigationToolbar2QT as _StockToolbar
-import matplotlib.pyplot as plt
-
-import random
 
 
 class NavigationToolbar(_StockToolbar):
@@ -63,8 +58,6 @@ def get_interface(plot_figure,i=0):
             # clearing and redrawing its axes on every slider change) so
             # the toolbar and its view history survive across redraws.
             self.toolbar = NavigationToolbar(self.canvas, self)
-#            self.button = QPushButton('Plot')
-#            self.button.clicked.connect(self.plot)
             # set the layout
             layout = QGridLayout()
             self.row = 1
@@ -94,7 +87,6 @@ def get_interface(plot_figure,i=0):
             # instead of ax.hold(False)
             self._dynamic_ax.clear()
             self.figure.clear()
-#            self.layout.removeWidget(self.canvas)
             fig = plot_figure(self) # get that figure
             plt.tight_layout(h_pad=0.1,w_pad=0.1) # adjust axis
             if fig.number!=self.figure.number:
@@ -112,15 +104,6 @@ def get_interface(plot_figure,i=0):
                 ax.callbacks.connect('xlim_changed',_remember_view)
                 ax.callbacks.connect('ylim_changed',_remember_view)
             self._dynamic_ax.figure.canvas.draw()
-#            self.canvas = FigureCanvas(self.figure)
-#            self.toolbar = NavigationToolbar(self.canvas, self)
-            # refresh canvas
-#            self.canvas = FigureCanvas(self.figure)
-            # add the new canvas at the position of the old one
-#            self.layout.addWidget(self.toolbar,0,0,1,0)
-#            self.layout.addWidget(self.canvas, 1,0,1,0)
-#            self.setLayout(self.layout)
-#            self.canvas.draw()
         def add_combobox(self,cs,label=None,key=None):
             """Add a combo box"""
             if key is None: 
@@ -143,8 +126,7 @@ def get_interface(plot_figure,i=0):
             obj = self.findChild(QtWidgets.QComboBox,name)
             return obj.currentText()
         def add_slider(self,key=None,
-                label=None,vs=range(100),v0=None,
-                next_row=True):
+                label=None,vs=range(100),v0=None):
             """Add a slider"""
             vs = np.array(vs) # set as array
             if key is None: 
@@ -161,9 +143,8 @@ def get_interface(plot_figure,i=0):
             ii = [y for (x,y) in sorted(zip(dd,range(len(dd))))][0]
             slider.setValue(ii) # initial value
             slider.valueChanged.connect(self.plot)
-            if next_row: 
-                self.column = 0 # start a new column
-                self.row += 1 # increase counter
+            self.column = 0 # start a new column
+            self.row += 1 # increase counter
             if label is not None:
               lb = QtWidgets.QLabel(label) # label object
               self.layout.addWidget(lb,self.row,self.column)
@@ -172,7 +153,6 @@ def get_interface(plot_figure,i=0):
             else:
               self.layout.addWidget(slider,self.row,0,1,0)
               self.column += 1 # increase counter
-            self.setLayout(self.layout)
         def get_slider(self,name):
             """Get the value of a slider"""
             slider = self.findChild(QSlider,name)
@@ -193,7 +173,6 @@ def get_interface(plot_figure,i=0):
             else:
               self.layout.addWidget(le,self.row,-1)
               self.column += 1 # increase counter
-            self.setLayout(self.layout)
         def get_text(self,name):
             le = self.findChild(QtWidgets.QLineEdit,name)
             return le.text() # return text

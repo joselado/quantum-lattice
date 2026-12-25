@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 
 import matplotlib.pyplot as plt
-from mpl_toolkits.mplot3d import Axes3D
 import numpy as np
 import sys
 import os
@@ -35,11 +34,7 @@ rs = np.genfromtxt(args.input,ndmin=2) # get positions, one row per site even fo
 
 # scatter the central cell
 
-if args.color=="True":
-    d = rs[:,0]**2 + rs[:,1]**2 + rs[:,2]**2
-    ax.scatter(rs[:,0],rs[:,1],rs[:,2],s=120,c=d,cmap="rainbow") 
-else:
-    ax.scatter(rs[:,0],rs[:,1],rs[:,2],s=120,c=plotstyle.PRIMARY) # scatter the points
+ax.scatter(rs[:,0],rs[:,1],rs[:,2],s=120,c=plotstyle.PRIMARY) # scatter the points
 
 
 

@@ -175,13 +175,6 @@
             </property>
            </widget>
           </item>
-          <item row="9" column="1">
-           <widget class="LineEdit" name="haldane">
-            <property name="text">
-             <string>0.0</string>
-            </property>
-           </widget>
-          </item>
           <item row="0" column="0">
            <widget class="BodyLabel" name="label_44">
             <property name="text">
@@ -262,31 +255,10 @@
             </property>
            </widget>
           </item>
-          <item row="8" column="0">
-           <widget class="BodyLabel" name="label_antikanemele">
-            <property name="text">
-             <string>Anti Kane-Mele</string>
-            </property>
-           </widget>
-          </item>
           <item row="11" column="1">
            <widget class="LineEdit" name="mAB">
             <property name="text">
              <string>0.0</string>
-            </property>
-           </widget>
-          </item>
-          <item row="8" column="1">
-           <widget class="LineEdit" name="antikanemele">
-            <property name="text">
-             <string>0.0</string>
-            </property>
-           </widget>
-          </item>
-          <item row="9" column="0">
-           <widget class="BodyLabel" name="label_haldane">
-            <property name="text">
-             <string>Haldane</string>
             </property>
            </widget>
           </item>
@@ -301,20 +273,6 @@
            <widget class="LineEdit" name="exchange">
             <property name="text">
              <string>0.0, 0.0, 0.0</string>
-            </property>
-           </widget>
-          </item>
-          <item row="10" column="1">
-           <widget class="LineEdit" name="antihaldane">
-            <property name="text">
-             <string>0.0</string>
-            </property>
-           </widget>
-          </item>
-          <item row="10" column="0">
-           <widget class="BodyLabel" name="label_antihaldane">
-            <property name="text">
-             <string>Anti-Haldane</string>
             </property>
            </widget>
           </item>
@@ -1028,13 +986,6 @@
                </widget>
               </item>
                                                                                                                                                          </layout>
-            </item>
-            <item row="1" column="0">
-             <widget class="CheckBox" name="do_scf">
-              <property name="text">
-               <string>Include mean field</string>
-              </property>
-             </widget>
             </item>
             <item row="1" column="1">
              <widget class="PushButton" name="solve_scf">

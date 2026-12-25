@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 
-from __future__ import print_function
 import numpy as np
 import matplotlib.pyplot as plt
 import sys
@@ -15,8 +14,6 @@ from interfacetk import plotpyqt
 
 
 
-import matplotlib
-import os, sys
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import plotstyle
 plotstyle.apply()
@@ -26,16 +23,9 @@ import argparse
 parser = argparse.ArgumentParser()
 parser.add_argument("--input",default="MAGNETISM.OUT",
         help='Input file with the bands')
-parser.add_argument("--cblabel",default="",
-        help='Colorbar label')
-parser.add_argument("--show",default="True",
-        help='Show the magnetism')
-parser.add_argument("--cmap",default="RGB",
-        help='Color map')
 
 args = parser.parse_args() # get the arguments
 
-from os import system as sh
 
 m = np.genfromtxt(args.input,ndmin=2).transpose()
 (x,y) = m[0],m[1]
@@ -45,7 +35,6 @@ def getplot(obj):
     """ Plots the bandstructure from BANDS.OUT"""
     fig = plt.figure(obj.figure.number)
     # the color map
-    import numpy as np
     # decide what to plot
     mname = obj.get_combobox("M-component")
     if mname=="Mx": mag = mx

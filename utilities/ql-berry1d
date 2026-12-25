@@ -1,9 +1,6 @@
 #!/usr/bin/env python3
 
 import pylab as py
-import sys
-import matplotlib
-import matplotlib.pyplot as plt
 
 
 
@@ -24,8 +21,6 @@ import plotstyle
 plotstyle.apply()
 
 fig = py.figure()
-currentfig = plt.gcf()
-currentfig.canvas.setWindowTitle('Berry curvature')
 fig.subplots_adjust(0.3,0.2)
 fig.set_facecolor(plotstyle.BACKGROUND) # white face
 

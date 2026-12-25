@@ -1,4 +1,3 @@
-from __future__ import print_function
 import atexit
 import subprocess
 import os
@@ -20,7 +19,6 @@ from pyqula import kpm
 from pyqula import current
 from pyqula import spectrum
 from pyqula import topology
-#from pyqula import heterostructures
 from pyqula import inout
 from pyqula import operators
 from pyqula import bandstructure
@@ -41,17 +39,7 @@ from pyqula import latticegas
 from pyqula import latticeising
 
 from . import qtwrap
-
-import platform
-
-
-dirname = os.path.dirname(os.path.realpath(__file__))
-sys.path.append(dirname+"/../interpreter") # add this path
 from interpreter import pycommand
-
-
-def get_python():
-  return pycommand.get_python()
 
 
 def get_qlroot():
@@ -76,19 +64,6 @@ def create_folder():
   atexit.register(_remove_if_empty,folder)
   fs.chdir(folder)  # go to the temporal folder
   return folder  # return the path of the folder
-
-
-
-
-
-
-def save_outputs(inipath,tmppath):
-  """Save all the results in the original folder"""
-  savepath = inipath+"/QL_save" # name of the fodler where ot save
-  print("Saving results in",savepath)
-  fs.rmdir(savepath) # remove the folder
-  fs.cpdir(tmppath,savepath) # copy folder
-
 
 def _looks_like_prior_save(path):
   """Whether `path` is a folder that itself looks like a save_state()
@@ -196,7 +171,7 @@ def _plot_subprocess_env():
     whole process with "Cannot create GLX context. Aborting.".
 
     The visible symptom is precise and misleading: every 3D script
-    (ql-structure3d/ql-moments/ql-magnetism/ql-plot3d/ql-pick, i.e. every
+    (ql-structure3d/ql-moments/ql-structure-tbg, i.e. every
     PyVista/VTK one) dies instantly while the matplotlib-based scripts keep
     working - so it reads as "the 3D plots are broken", not as an
     environment problem. Preloading the system libstdc++ into the child

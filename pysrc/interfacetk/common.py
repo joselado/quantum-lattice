@@ -22,11 +22,9 @@ def get_operator(h,opname,projector=False):
     elif opname=="Valley": op = h.get_operator("valley",projector=projector)
     elif opname=="IPR": op = h.get_operator("ipr")
     elif opname=="y-position": op = h.get_operator("yposition")
-    elif opname=="x-position": op = h.get_operator("xposition")
     elif opname=="z-position": op = h.get_operator("zposition")
     elif opname=="Interface": op = h.get_operator("interface")
     elif opname=="Surface": op = h.get_operator("surface")
-    elif opname=="Layer": op = h.get_operator("zposition")
     else: op = h.get_operator(opname)
     return op
 
@@ -550,27 +548,6 @@ def get_scf_solver_kwargs(h,window,for_vjinteraction):
     return dict(use_jax=True,solver=solver,maxiter=maxiter)
 
 
-def _scf_has_pairing(qtwrap):
-    """Whether the Hamiltonian this page currently describes will end up
-    with has_eh=True - mirrors the h.has_eh check get_scf_solver_kwargs()
-    makes on a real Hamiltonian, but computed without one (raw form state
-    only), for pyqula_code_scf_block() below (which runs before any
-    Hamiltonian is actually built). True whenever "Nambu" is selected
-    (generate_hamiltonian()/every mode's initialize() unconditionally call
-    h.setup_nambu_spinor() under Nambu, setting has_eh=True even with
-    swave/pwave both left at zero - see hamiltoniantype.py), or a
-    lattice-restricted/non-hamiltoniantype-aware mode still has a nonzero
-    swave/pwave field (the pre-hamiltoniantype fallback, kept for modes
-    without a hamiltonian_type combobox)."""
-    if hamiltoniantype.wants_nambu(qtwrap): return True
-    form = qtwrap.form
-    for name in ("swave","pwave"):
-        field = getattr(form,name,None)
-        if field is not None and termhighlight.is_nonzero_value(field.text()):
-            return True
-    return False
-
-
 def pyqula_code_scf_block(qtwrap,richer=False):
     """Return the lines of pyqula code that reproduce the mean-field solve
     a "Solve SCF" click would run right now, for codeview.py's "pyqula
@@ -611,7 +588,7 @@ def pyqula_code_scf_block(qtwrap,richer=False):
     kwargs.append("verbose=1")
     kwargs.append("maxiter=%d" % int(get("scf_maxite",default=100)))
     import importlib.util
-    if importlib.util.find_spec("jax") is not None and not _scf_has_pairing(qtwrap):
+    if importlib.util.find_spec("jax") is not None and not hamiltoniantype.wants_nambu(qtwrap):
         kwargs.append("use_jax=True")
         names = _VJINTERACTION_SOLVER_NAMES if has_spin else _VINTERACTION_SOLVER_NAMES
         solver = names.get(getbox("scf_solver"),getbox("scf_solver"))
@@ -1155,16 +1132,6 @@ def check_parallel(qtwrap):
 
 
 
-def set_colormaps(form,name,cs=[]):
-    """Add the different colormaps to a combox"""
-    try: cb = getattr(form,name)
-    except: 
-     #   print("Combobox",name,"not found")
-        return
-    cb.clear() # clear the items
-    cb.addItems(cs)
-
-
 def generate_hamiltonian(window,g=None):
     """Generate the Hamiltonian taking as input the geometry"""
     if g is None: raise ValueError("generate_hamiltonian() needs a geometry (g=...)")
@@ -1172,7 +1139,6 @@ def generate_hamiltonian(window,g=None):
     get_array = window.get_array # function
     has_spin = hamiltoniantype.wants_spin(window)
     h = g.get_hamiltonian(has_spin=has_spin,tij=get_array("hoppings"))
-    ts = get_array("hoppings")
     if has_spin: # exchange/kanemele/anti_kane_mele/rashba/antiferromagnetism
         # all unconditionally call turn_spinful() themselves before even
         # looking at the value passed in - see hamiltoniantype.py's
@@ -1196,9 +1162,6 @@ def generate_hamiltonian(window,g=None):
             h.add_pairing(d=get_array("pwave"),mode="triplet",delta=1.0)
     h.turn_dense()
     return h
-
-
-from .labels import set_labels
 
 
 from .termtooltips import TERM_TOOLTIPS, BUTTON_TOOLTIPS, PARAM_TOOLTIPS, CALC_FORMULAS
@@ -1373,7 +1336,7 @@ def set_formulas(qtwrap,aliases=None):
         if t in aliases: continue # that field means another term here
         scale = FORMULA_SCALE_MEANFIELD if t in meanfield_terms else FORMULA_SCALE_SINGLE_PARTICLE
         if t not in meanfield_terms: _ensure_formula_image(qtwrap,t) # meanfield
-             # images are placed by scfterms.build() itself (images=True)
+             # images are placed by scfterms.build() itself
         if form.findChild(QtWidgets.QWidget,t+"_image") is None: continue
         qtwrap.set_logo(t+"_image",t+".png",scale=scale)
         tip = TERM_TOOLTIPS.get(t)
@@ -1547,18 +1510,14 @@ def set_calculation_formulas(qtwrap):
 
 def initialize(window):
     """Do various initializations"""
-    cs = ["RGB","hot","inferno","plasma","bwr","rainbow","gnuplot"]
-    set_colormaps(window.form,"bands_colormap",cs=cs) # set the bands
     # scf_initialization is populated by latticeterms.py instead (exactly
     # the guess modes matching a term this mode/lattice combination
     # actually has, plus "random" - see latticeterms._scf_guess_items())
     window.set_combobox("bands_color",OPERATOR_LIST)
-    # fs_operator is deliberately NOT populated here: heavyfermion (which
-    # calls this initialize()) keeps its own hand-authored fs_operator item
-    # list (dispersive_electrons/kondo_sites/None) - overwriting it with
-    # OPERATOR_LIST here would clobber that. 2d.py, the only
-    # other mode with this field, populates it itself - see
-    # latticeterms.py's RESTRICTED_TERMS docstring.
+    # fs_operator is deliberately NOT populated here: heavyfermion keeps
+    # its own hand-authored fs_operator item list (dispersive_electrons/
+    # kondo_sites/None), and 2d.py, the only other mode with this field,
+    # populates it itself - see latticeterms.py's RESTRICTED_TERMS docstring.
     window.set_combobox("operator_kdos",OPERATOR_LIST)
 
 

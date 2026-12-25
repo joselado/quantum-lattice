@@ -110,7 +110,7 @@ def install_requirements(python=None):
             subprocess.check_call([python,"-m","pip","install","pyvista"])
         except subprocess.CalledProcessError:
             print("Optional dependency 'pyvista' could not be installed;")
-            print("3D plotting utilities (ql-plot3d, ql-moments, ...) will not work")
+            print("3D plotting utilities (ql-structure3d, ql-moments, ...) will not work")
 
 
 def install_editable(python=None):

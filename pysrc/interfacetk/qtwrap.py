@@ -235,12 +235,6 @@ class _BusySignals(QObject):
 _busy_signals = _BusySignals()
 
 
-def is_busy():
-    """Whether some handler (or page build - see try_acquire_busy()) is
-    currently running somewhere in the shell."""
-    return _busy_lock.locked()
-
-
 def try_acquire_busy():
     """Attempt to claim the process-wide busy lock without blocking.
     Returns True if it was free and is now held by the caller (who must
@@ -250,7 +244,7 @@ def try_acquire_busy():
     building a not-yet-visited page - building one chdirs into its own
     scratch folder just like a handler does, so the two must be mutually
     exclusive. Doing the check and the acquire as one atomic call (instead
-    of is_busy() followed by a separate acquire) is what closes the race
+    of a check followed by a separate acquire) is what closes the race
     where both could pass a plain "is it free?" check at the same instant
     and then chdir concurrently."""
     return _busy_lock.acquire(blocking=False)
@@ -315,7 +309,7 @@ current_child_process = None # the live subprocess.Popen for an in-flight
                               # module-level (not per-page) so the shell's
                               # single global Cancel control can reach it
                               # regardless of which page is visible, the
-                              # same way is_busy()/_busy_lock are global
+                              # same way _busy_lock is global
                               # rather than per-page (see above).
 
 _cancel_requested = False # set by cancel_current_calculation() right
@@ -526,7 +520,7 @@ class _AppBase:
       worker thread (_HandlerRunner) instead of blocking the GUI, so the
       shell stays responsive and other pages remain usable while a
       calculation is in flight. Only one handler across the whole app may
-      run at a time (see is_busy()/_busy_lock above) - a second click
+      run at a time (see _busy_lock above) - a second click
       while one is running is refused with an InfoBar rather than queued,
       since queuing would just mean a second unpredictable wait.
       `robust` only controls how much detail reaches stdout on failure,
@@ -697,30 +691,16 @@ def string2array(v):
     except:
         v = [complex(iv) for iv in v.split(",")]
         return np.array(v)
-    return None
-
-
-def array2string(v):
-    """Convert an array to a string"""
-    ss = ""
-    ss += str(v[0])
-    for i in range(1,len(v)): ss += ","+str(v[i])
-    return ss
 
 
 @_form_thread_only
-def get_array(page,name,v0=[0.,0.,0.],**kwargs):
+def get_array(page,name):
     """Get an array from a cell"""
-    v = getattr(page,name).text() # get the text
-    v = string2array(v) # convert to array
-    if v is not None: return v # return the array
-    else: # something wrong happened
-        _modify_impl(page,name,array2string(v0)) # overwrite
-        return np.array(v0) # return the default value
+    return string2array(getattr(page,name).text())
 
 
 @_form_thread_only
-def get(page,name,string=False,default=0.0,call=True):
+def get(page,name,string=False,default=0.0):
   """Return a certain value"""
   try:
       obj = getattr(page,name) # get the object
@@ -733,14 +713,12 @@ def get(page,name,string=False,default=0.0,call=True):
       return float(out) # return as float
   except: # execute
       try:
-          if call:
-              if "import os" in out: raise # silly sanity check
-              expr = out.replace("\n","")
-              a = eval("lambda r: "+expr) # execute the string
-              # try the function
-              a([0.,0.,0.])
-              return a
-          else: raise
+          if "import os" in out: raise # silly sanity check
+          expr = out.replace("\n","")
+          a = eval("lambda r: "+expr) # execute the string
+          # try the function
+          a([0.,0.,0.])
+          return a
       except:
           # unlike a missing widget (an internal wiring bug, silent), this
           # means the user typed something that isn't a number or a valid
@@ -787,14 +765,14 @@ def set_combobox(page,name,cs=[]):
 
 def _modify_impl(page,name,text):
   """Raw implementation, called directly (bypassing the @_form_thread_only
-  wrapper's page-resolution) by get()/get_array() above, which already
-  know the right `page` and are guaranteed to already be running on the
+  wrapper's page-resolution) by get() above, which already
+  knows the right `page` and is guaranteed to already be running on the
   GUI thread at that point - re-resolving via _current_page() there would
   wrongly fall back to the global `form` instead of reusing the same page
   (see _form_thread_only's docstring)."""
   try:
     obj = getattr(page,name) # get the object
-    out = obj.setText(str(text))
+    obj.setText(str(text))
     app.processEvents() # update the interface
   except: pass
 
@@ -923,45 +901,30 @@ def find_any_layout_of(widget):
 
 
 @functools.lru_cache(maxsize=None)
-def _load_scaled(path,width,height,scale):
+def _load_scaled(path,scale):
   """The image file at the size set_image() asks for. Cached: decoding and
   scaling the formula PNGs is a third of the time a page takes to build,
   and every mode shows largely the same terms and buttons."""
   pixmap = QPixmap(path)
-  if scale is not None:
-    return pixmap.scaled(round(pixmap.width()*scale),round(pixmap.height()*scale),
-            Qt.KeepAspectRatio, Qt.SmoothTransformation)
-  if width and height: # fit into the box, keeping aspect ratio
-    return pixmap.scaled(width, height,
-            Qt.KeepAspectRatio, Qt.SmoothTransformation)
-  return pixmap
+  if scale is None: return pixmap
+  return pixmap.scaled(round(pixmap.width()*scale),round(pixmap.height()*scale),
+          Qt.KeepAspectRatio, Qt.SmoothTransformation)
 
 
 @_form_thread_only
-def set_image(page,name,path,width=None,height=None,scale=None):
+def set_image(page,name,path,scale=None):
   """Set a certain image.
 
   `scale`, if given, multiplies the image's native pixel size by a fixed
-  factor - unlike `width`/`height` (fit independently into a box, keeping
-  aspect ratio), which normalizes every image to the same *bounding-box*
-  size regardless of how tall its own content actually is. For a family of
-  formula PNGs sharing one source fontset/fontsize (e.g. every
-  single-particle Hamiltonian-term formula, all rendered with the same
-  mathtext fontsize), a formula with deeper sub/superscript stacking (e.g.
-  a exponential term) has a taller bounding box than a shallower one at the
-  *same* font size - fitting both into the same WxH box then shrinks the
-  deeper formula's glyphs more, so it reads as a smaller font even though
-  it isn't. `scale` preserves each image's native pixel proportions, so
-  glyphs stay visually consistent across a set of same-fontsize images;
-  width/height stays the right tool for a single self-contained image (e.g.
-  the Home page banner logo) with no sibling to stay visually consistent
-  with. `width`/`height` and `scale` are mutually exclusive - `scale`
-  wins if both are passed."""
+  factor. Every formula PNG of one family shares its source fontset and
+  fontsize, so a common factor keeps the glyphs the same size across the
+  set, while fitting each image into one box would shrink the formulas
+  with deeper sub/superscript stacking, whose bounding box is taller."""
   label = page.findChild(QtWidgets.QLabel,name) # get the object
   if label is None:
       print(name,"label not found")
       return
-  pixmap = _load_scaled(path,width,height,scale)
+  pixmap = _load_scaled(path,scale)
   _themed_image_labels.append((label,pixmap))
   label.setPixmap(_tint_pixmap(pixmap,_ink_color()))
   # deliberately not label.show(): a term whose field latticeterms.py has
@@ -992,10 +955,9 @@ def set_tooltip(page,name,text):
 
 
 @_gui_thread_only
-def save_interface(self,output=None):
+def save_interface(self,output):
     """Save all the parameter widgets (text fields, comboboxes, checkboxes
     and radio buttons) of the interface to a JSON file"""
-    if output is None: output = os.getcwd() + "/QL_save/interface.json"
     out = dict() # dictionary
     for name,obj in inspect.getmembers(self): # all the different objects
         if isinstance(obj,QtWidgets.QLineEdit):

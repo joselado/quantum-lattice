@@ -21,7 +21,6 @@ The Common options tab has:
 - **Remove single bonded**: removes the sites with a single bond, repeating until none is left. It is off by default, so unlike in the Islands mode the polygon keeps its dangling sites.
 
 The Recipe tab has the **Number of edges** of the polygon, 3 by default.
-The Geometry generation mode offers only Recipe, and the Target diameter and Desired diameter fields are greyed out and do nothing.
 Show island draws the flake, which is the cheapest way to check its size and its edges before computing.
 
 The Hamiltonian is a first-neighbor tight-binding model, always spinless, with these terms:
@@ -35,7 +34,6 @@ The Edge perturbation tab adds an onsite **Potential** on the edge sites, the si
 This is a simple way to model a chemically different edge, for example a passivated one.
 The meaning of each term is in [Hamiltonian terms](../reference/terms.md).
 There is no Spinful or Nambu choice and no mean field in this mode.
-The Terms in the Hamiltonian tab also shows a Fermi energy field, but this mode does not use it, so changing it has no effect.
 
 ![The Huge islands page, with the Edge perturbation tab and the DOS map tab.](../img/huge_0d/page-dos-map.png)
 

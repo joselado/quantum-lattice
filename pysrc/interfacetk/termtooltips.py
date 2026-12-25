@@ -218,9 +218,6 @@ PARAM_TOOLTIPS = {
 "set_half_filling": "If checked, the Fermi level is shifted so the system sits exactly at half filling before computing, instead of using the fixed Fermi-energy value.",
 "nparts": "Number of spatial parts (regions along the film/ribbon's finite direction) the Hamiltonian is split into, each with its own independent set of parameters below - increase it to build a heterostructure/junction out of more than the default two regions.",
 # --- huge_0d island construction ---
-"geometry_mode": "Selects how the island geometry is generated: from a stored shape recipe, from explicit atomic positions, or from an image used as a mask to cut the island's outline.",
-"target_diameter": "If checked, the island is regenerated with a corrected size until its actual diameter matches the desired diameter below, instead of using the raw recipe parameters as-is.",
-"desired_dameter": "Target diameter (in units of the lattice constant) the island should have when Target diameter is checked.",
 "nedges": "Number of edges of the polygon used to cut the island's outline out of the lattice.",
 "clean_island": "If checked, atoms left with only a single bond after cutting the island are removed, avoiding spurious dangling-atom states at the edge.",
 "LDOS_num_atom": "Comma-separated indices of the specific atoms whose local density of states is computed and plotted.",
@@ -313,7 +310,6 @@ PARAM_TOOLTIPS = {
 "operator_kdos": "Operator whose expectation value colors/weights the k-resolved density of states plot.",
 "dos_operator": "Operator whose expectation value the density of states is projected onto (None for the total, unprojected DOS).",
 "bands_color": "Operator whose expectation value colors the plotted band structure, letting you see e.g. spin, valley, or edge/bulk character band by band.",
-"bands_colormap": "Colormap used to render the operator-colored band structure.",
 "fs_operator": "Operator whose expectation value colors the plotted Fermi surface.",
 "topology_operator": "Operator the Berry curvature is weighted with (e.g. Sz or valley). With an operator that does not commute with the Hamiltonian the integral is a weighted Berry flux, well defined but not quantized, and the plot title says so.",
 "ldos_operator": "Operator whose expectation value the local density of states is projected onto.",

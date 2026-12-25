@@ -7,12 +7,9 @@ handlers.calculate_path_dos() to read back (see interface-pyqt/huge_0d/
 handlers.py), the same async "launch picker, read its file back on the
 next click" pattern as ql-fast-pick/ql-remove-atoms-geometry."""
 
-from __future__ import print_function
 import numpy as np
 import matplotlib.pyplot as plt
-import sys
 
-import matplotlib
 import matplotlib.colors as mcolors
 import os, sys
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
@@ -23,7 +20,6 @@ m = np.atleast_2d(np.genfromtxt("POSITIONS.OUT")).transpose()
 x = m[0]
 y = m[1]
 z = m[2]
-pts = np.column_stack([x,y])
 corig = [] # original color, same in-plane/out-of-plane convention as ql-fast-pick
 sorig = []
 for iz in z:

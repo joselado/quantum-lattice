@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 
-from __future__ import print_function
 import numpy as np
 import matplotlib.pyplot as plt
 import sys
@@ -15,7 +14,6 @@ from interfacetk import plotpyqt
 
 
 import matplotlib
-import os, sys
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import plotstyle
 plotstyle.apply()
@@ -50,7 +48,6 @@ def getplot(obj):
     
     cmap = obj.get_combobox("cmap") 
     cmap = matplotlib.colormaps[cmap] # matplotlib.cm.get_cmap was removed in matplotlib 3.9
-    #cmap = matplotlib.cm.get_cmap('jet')
     size = obj.get_slider("size")
     for i in range(len(x1)): # loop over pairs
       x = [x1[i],x2[i]]

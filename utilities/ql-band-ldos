@@ -53,7 +53,6 @@ kk = np.repeat(ks,nb) # flattened (k,band) -> point index, for picking
 ee = energies.flatten()
 
 fig,(ax_bands,ax_ldos) = plt.subplots(1,2,figsize=(11,5))
-fig.canvas.setWindowTitle("Band LDOS")
 fig.set_facecolor(plotstyle.BACKGROUND)
 
 ax_ldos.set_facecolor(plotstyle.BACKGROUND)

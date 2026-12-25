@@ -182,11 +182,9 @@ def build(owner, MainWindow, spec):
     # they are load-bearing: scfterms.py reaches the terms and calculation
     # tab widgets as form.tabWidget_2/form.tabWidget_3 (see
     # INTERFACE_GUIDE.md's "QTabWidget naming trap"). Keeping them means a
-    # declaratively-built page is a drop-in for an SCF mode too. The
-    # readable aliases are set alongside, for spec-side code.
-    for col, (key, name, alias) in enumerate(
-            (("left", "tabWidget_2", "terms_tabs"),
-             ("right", "tabWidget_3", "calc_tabs"))):
+    # declaratively-built page is a drop-in for an SCF mode too.
+    for col, (key, name) in enumerate(
+            (("left", "tabWidget_2"), ("right", "tabWidget_3"))):
         tabs = spec[key]
         if not tabs:
             continue
@@ -197,7 +195,6 @@ def build(owner, MainWindow, spec):
         tw.setCurrentIndex(0)
         grid.addWidget(tw, 0, col, 1, 1)
         setattr(owner, name, tw)
-        setattr(owner, alias, tw)
 
     for i, (bname, btext) in enumerate(spec["footer"]):
         b = PushButton(central)

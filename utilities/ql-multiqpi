@@ -1,12 +1,8 @@
 #!/usr/bin/env python3
 
-from __future__ import print_function
 import numpy as np
 import matplotlib.pyplot as plt
-import sys
-import os
 
-import matplotlib
 import os, sys
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import plotstyle
@@ -19,12 +15,10 @@ from interfacetk import plotpyqt
 
 
 
-#fig.set_facecolor(plotstyle.BACKGROUND) # white
 
 import argparse
 parser = argparse.ArgumentParser()
 parser.add_argument("--input",default="MULTIQPI",help='Input folder')
-parser.add_argument("--maplabel",default="Fermi surface")
 args = parser.parse_args() # get the arguments
 folder = args.input
 
@@ -35,22 +29,16 @@ energies = [name.split("_")[1] for name in names] # energies
 
 
 ###########################################
-import matplotlib.pyplot as plt
-from matplotlib.widgets import Slider, Button, RadioButtons
 
 md = np.genfromtxt("DOS.OUT").transpose()
 
 def plot(main):
   """Plotting function"""
   fig = plt.figure(main.figure.number)
-  plt.gcf().canvas.setWindowTitle('Spatially resolved DOS')
   axf = fig.add_subplot(131) # axis for the LDOS
   ax = fig.add_subplot(132) # axis for the LDOS
   axd = fig.add_subplot(133) # axis for the DOS
   plt.subplots_adjust(left=0.1, bottom=0.25)
-  t = np.arange(0.0, 1.0, 0.001)
-  a0 = 5
-  f0 = 3
   val = main.get_slider("Energy")
   val = int(val/100*len(names))
   if val>(len(names)-1): val = len(names)-1 # fix
@@ -73,12 +61,10 @@ def plot(main):
       scale = scale/np.sqrt(num)*700
       cmap = plt.get_cmap(main.get_combobox("colormap")) 
       color = scale/np.max(scale) # between 0 and 1
-      size = 1
       sat = main.get_slider("Saturation")/50 # saturation
       sat = 15*np.power(sat,4) # exponential scale
       color = np.tanh(color*sat)
       color = color/np.abs(max(color))
-    #  cplot = ax.scatter(x,y,s=size*600/nx,c=color,edgecolor="none",cmap=cmap,vmin=0.0,vmax=1.0)
       cplot = ax.imshow(color.reshape((nx,ny)),cmap=cmap,vmin=0,aspect='auto',
               vmax=1,interpolation=main.get_combobox("interpolation"),
               extent = (0,ny,0,nx))
@@ -91,15 +77,11 @@ def plot(main):
       ax.set_yticks([])
       ax.set_xlabel("$k_x$")
       ax.set_ylabel("$k_y$")
-      #ax.set_title("Fermi surface E="+str(round(float(energy),3)))
       ax.set_title(maplabel)
       ax.set_xlim([0,nx])
       ax.set_ylim([0,ny])
   plotmap(axf,name+"_FS",colorbar=False,maplabel="Fermi surface") # plot FS
   plotmap(ax,name,colorbar=True,maplabel="QPI") # plot the QPI
-#  try:
-#    ax.set_facecolor(main.get_combobox("Background"))
-#  except: pass
   axd.clear()  # clear DOS
   axd.plot(md[0],md[1]) # plot DOS
   yys = np.array([0,max(md[1])]) # y positions
@@ -123,7 +105,6 @@ cs = ["inferno","plasma","magma","rainbow","jet","binary"]
 main.add_combobox(cs,label="Color Map",key="colormap") # Slider for the dots
 ts = ["bicubic","nearest","none"]
 main.add_combobox(ts,label="Interpolation",key="interpolation") 
-#main.add_combobox(["white","black"],label="Background") # Slider for the dots
 main.setWindowTitle("Fermi surface")
 
 

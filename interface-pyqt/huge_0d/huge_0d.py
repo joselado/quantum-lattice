@@ -1,7 +1,5 @@
 #!/usr/bin/env python3
 
-from __future__ import print_function
-
 import sys
 import os
 
@@ -11,14 +9,12 @@ sys.path.append(qlroot+"/pysrc/") # python libraries
 
 
 from interfacetk import qtwrap # import the library with simple wrappaers to qt4
-get = qtwrap.get  # get the value of a certain variable
 getbox = qtwrap.getbox  # get the value of a certain variable
 window = qtwrap.new_page(os.path.dirname(os.path.realpath(__file__))) # this mode's page
 
 from interfacetk.qh_interface import * # import all the libraries needed
 from interfacetk import common # common routines for all the geometries
 
-import islandbuild
 import handlers
 
 from interfacetk import latticeterms
@@ -55,7 +51,6 @@ def _ensure_initialized():
     initialize()
 
 def show_ldos():  _ensure_initialized(); handlers.show_ldos(qtwrap)
-def show_full_spectrum():  _ensure_initialized(); handlers.show_full_spectrum()
 def show_dos():  _ensure_initialized(); handlers.show_dos(qtwrap)
 def show_spatial_dos():  _ensure_initialized(); handlers.show_spatial_dos(qtwrap)
 def show_potential():  handlers.show_potential(qtwrap)
@@ -63,8 +58,6 @@ def show_lattice():  handlers.show_lattice(qtwrap)
 def show_path_dos():  _ensure_initialized(); handlers.show_path_dos(qtwrap)
 def show_path():  _ensure_initialized(); handlers.show_path(qtwrap)
 def show_eigenvalues():  _ensure_initialized(); handlers.show_eigenvalues(qtwrap)
-def clear_removal():  handlers.clear_removal()
-def select_atoms():  handlers.select_atoms()
 def select_atoms_dos():  _ensure_initialized(); handlers.select_atoms_dos() # the picker reads the island's POSITIONS.OUT
 def select_path():  _ensure_initialized(); handlers.select_path_atoms()
 def show_site_dos():  _ensure_initialized(); common.get_site_dos(handlers.load_hamiltonian(),qtwrap,use_kpm=True) # islands here are too large for ED
@@ -76,13 +69,10 @@ signals["show_ldos"] = show_ldos  # show LDOS
 signals["show_dos"] = show_dos  # show DOS
 signals["show_spatial_dos"] = show_spatial_dos  # show DOS
 signals["show_lattice"] = show_lattice  # show magnetism
-#signals["show_full_spectrum"] = show_full_spectrum  # show all the eigenvalues
 signals["show_path"] = show_path  # show the path
 signals["show_eigenvalues"] = show_eigenvalues  # show the path
 signals["show_path_dos"] = show_path_dos  # show the path
 signals["show_potential"] = show_potential  # show the potential added
-#signals["clear_removal"] = clear_removal  # clear the file
-#signals["select_atoms"] = select_atoms  # select_atoms
 signals["select_atoms_dos"] = select_atoms_dos  # select_atoms
 signals["select_path"] = select_path  # draw a line to pick the initial/final atom
 signals["show_site_dos"] = show_site_dos  # interactive DOS projected onto a picked site

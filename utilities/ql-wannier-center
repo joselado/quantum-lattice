@@ -3,10 +3,7 @@
 
 import numpy as np
 import pylab as py
-import matplotlib.pyplot as plt
-import sys
 
-import matplotlib
 import os, sys
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import plotstyle
@@ -14,8 +11,6 @@ plotstyle.apply()
 
 fig = py.figure()
 fig.subplots_adjust(.2,.2)
-currentfig = plt.gcf()
-currentfig.canvas.setWindowTitle('Z2 invariant')
 
 name = "WANNIER_CENTERS.OUT"
 m = np.genfromtxt(name).transpose()
@@ -23,8 +18,6 @@ x = m[0]
 # find the position of the maximum gap at every t
 fermis = x*0. # maximum gap
 for it in range(len(x)): # loop over times
-  imax,jmax = None,None
-  dmax = -1 # initialize
   gapangle = None
   maxgap = -1.0 # maximum gap
   for i in range(1,len(m)): 
@@ -33,7 +26,6 @@ for it in range(len(x)): # loop over times
         ip = np.exp(1j*m[i][it]) # center of wave i
         jp = np.exp(1j*m[j][it]) # center of wave j
         angle = np.angle(ip+jp)+np.pi*ipi # get the angle
-        #angle = np.angle(ip+jp)+np.pi # get the angle
         dp = np.exp(1j*angle) # now obtain this middle point gap
         mindis = 4.0 # calculate minimum distance
         for k in range(1,len(m)): # loop over centers

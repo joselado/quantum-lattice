@@ -65,13 +65,6 @@
             </property>
            </widget>
           </item>
-          <item row="8" column="0">
-           <widget class="BodyLabel" name="label_antihaldane">
-            <property name="text">
-             <string>Anti-Haldane</string>
-            </property>
-           </widget>
-          </item>
           <item row="6" column="1">
            <widget class="LineEdit" name="kanemele">
             <property name="text">
@@ -107,24 +100,10 @@
             </property>
            </widget>
           </item>
-          <item row="7" column="0">
-           <widget class="BodyLabel" name="label_haldane">
-            <property name="text">
-             <string>Haldane</string>
-            </property>
-           </widget>
-          </item>
           <item row="11" column="0">
            <widget class="BodyLabel" name="label_swave">
             <property name="text">
              <string>swave pairing</string>
-            </property>
-           </widget>
-          </item>
-          <item row="7" column="1">
-           <widget class="LineEdit" name="haldane">
-            <property name="text">
-             <string>0.0</string>
             </property>
            </widget>
           </item>
@@ -142,13 +121,6 @@
             </property>
             <property name="text">
              <string>0.0, 0.0, 0.0</string>
-            </property>
-           </widget>
-          </item>
-          <item row="8" column="1">
-           <widget class="LineEdit" name="antihaldane">
-            <property name="text">
-             <string>0.0</string>
             </property>
            </widget>
           </item>
@@ -293,16 +265,6 @@
              <string>100</string>
             </property>
            </widget>
-          </item>
-          <item row="1" column="0">
-           <widget class="BodyLabel" name="label_16">
-            <property name="text">
-             <string>Colormap</string>
-            </property>
-           </widget>
-          </item>
-          <item row="1" column="1">
-           <widget class="ComboBox" name="bands_colormap" />
           </item>
          </layout>
         </item>
@@ -607,13 +569,6 @@
               </item>
                                                                                                                                                          </layout>
             </item>
-            <item row="1" column="0">
-             <widget class="CheckBox" name="do_scf">
-              <property name="text">
-               <string>Include mean field</string>
-              </property>
-             </widget>
-            </item>
             <item row="1" column="1">
              <widget class="PushButton" name="solve_scf">
               <property name="text">
@@ -655,20 +610,6 @@
                <widget class="LineEdit" name="mix_scf">
                 <property name="text">
                  <string>0.9</string>
-                </property>
-               </widget>
-              </item>
-              <item row="2" column="0">
-               <widget class="BodyLabel" name="label_33">
-                <property name="text">
-                 <string>Smearing</string>
-                </property>
-               </widget>
-              </item>
-              <item row="2" column="1">
-               <widget class="LineEdit" name="smearing_scf">
-                <property name="text">
-                 <string>0.01</string>
                 </property>
                </widget>
               </item>

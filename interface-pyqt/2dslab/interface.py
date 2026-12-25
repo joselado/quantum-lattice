@@ -132,11 +132,6 @@ class Ui_MainWindow(object):
 
         self.gridLayout.addWidget(self.label_kanemele, 7, 0, 1, 1)
 
-        self.haldane = LineEdit(self.tab_3)
-        self.haldane.setObjectName(u"haldane")
-
-        self.gridLayout.addWidget(self.haldane, 9, 1, 1, 1)
-
         self.label_44 = BodyLabel(self.tab_3)
         self.label_44.setObjectName(u"label_44")
 
@@ -193,25 +188,10 @@ class Ui_MainWindow(object):
 
         self.gridLayout.addWidget(self.label_fermi, 2, 0, 1, 1)
 
-        self.label_antikanemele = BodyLabel(self.tab_3)
-        self.label_antikanemele.setObjectName(u"label_antikanemele")
-
-        self.gridLayout.addWidget(self.label_antikanemele, 8, 0, 1, 1)
-
         self.mAB = LineEdit(self.tab_3)
         self.mAB.setObjectName(u"mAB")
 
         self.gridLayout.addWidget(self.mAB, 11, 1, 1, 1)
-
-        self.antikanemele = LineEdit(self.tab_3)
-        self.antikanemele.setObjectName(u"antikanemele")
-
-        self.gridLayout.addWidget(self.antikanemele, 8, 1, 1, 1)
-
-        self.label_haldane = BodyLabel(self.tab_3)
-        self.label_haldane.setObjectName(u"label_haldane")
-
-        self.gridLayout.addWidget(self.label_haldane, 9, 0, 1, 1)
 
         self.rashba = LineEdit(self.tab_3)
         self.rashba.setObjectName(u"rashba")
@@ -222,16 +202,6 @@ class Ui_MainWindow(object):
         self.exchange.setObjectName(u"exchange")
 
         self.gridLayout.addWidget(self.exchange, 3, 1, 1, 1)
-
-        self.antihaldane = LineEdit(self.tab_3)
-        self.antihaldane.setObjectName(u"antihaldane")
-
-        self.gridLayout.addWidget(self.antihaldane, 10, 1, 1, 1)
-
-        self.label_antihaldane = BodyLabel(self.tab_3)
-        self.label_antihaldane.setObjectName(u"label_antihaldane")
-
-        self.gridLayout.addWidget(self.label_antihaldane, 10, 0, 1, 1)
 
         self.label_37 = BodyLabel(self.tab_3)
         self.label_37.setObjectName(u"label_37")
@@ -724,11 +694,6 @@ class Ui_MainWindow(object):
 
         self.gridLayout_23.addLayout(self.gridLayout_10, 0, 0, 1, 2)
 
-        self.do_scf = CheckBox(self.tab_12)
-        self.do_scf.setObjectName(u"do_scf")
-
-        self.gridLayout_23.addWidget(self.do_scf, 1, 0, 1, 1)
-
         self.solve_scf = PushButton(self.tab_12)
         self.solve_scf.setObjectName(u"solve_scf")
 
@@ -923,7 +888,6 @@ class Ui_MainWindow(object):
         self.label_46.setText(QCoreApplication.translate("MainWindow", u"About", None))
         self.label_swave.setText(QCoreApplication.translate("MainWindow", u"swave pairing", None))
         self.label_kanemele.setText(QCoreApplication.translate("MainWindow", u"Kane-Mele", None))
-        self.haldane.setText(QCoreApplication.translate("MainWindow", u"0.0", None))
         self.label_44.setText(QCoreApplication.translate("MainWindow", u"Strain", None))
         self.label_exchange.setText(QCoreApplication.translate("MainWindow", u"Exchange field", None))
         self.label_mAF.setText(QCoreApplication.translate("MainWindow", u"Antiferromagnetism", None))
@@ -935,14 +899,9 @@ class Ui_MainWindow(object):
         self.label_mAB.setText(QCoreApplication.translate("MainWindow", u"Sublattice imbalance", None))
         self.fermi.setText(QCoreApplication.translate("MainWindow", u"0.0", None))
         self.label_fermi.setText(QCoreApplication.translate("MainWindow", u"Fermi energy", None))
-        self.label_antikanemele.setText(QCoreApplication.translate("MainWindow", u"Anti Kane-Mele", None))
         self.mAB.setText(QCoreApplication.translate("MainWindow", u"0.0", None))
-        self.antikanemele.setText(QCoreApplication.translate("MainWindow", u"0.0", None))
-        self.label_haldane.setText(QCoreApplication.translate("MainWindow", u"Haldane", None))
         self.rashba.setText(QCoreApplication.translate("MainWindow", u"0.0", None))
         self.exchange.setText(QCoreApplication.translate("MainWindow", u"0.0, 0.0, 0.0", None))
-        self.antihaldane.setText(QCoreApplication.translate("MainWindow", u"0.0", None))
-        self.label_antihaldane.setText(QCoreApplication.translate("MainWindow", u"Anti-Haldane", None))
         self.label_37.setText(QCoreApplication.translate("MainWindow", u"In-plane B field", None))
 #if QT_CONFIG(tooltip)
         self.inplaneb.setToolTip(QCoreApplication.translate("MainWindow", u"Inplane magnetic field", None))
@@ -1051,7 +1010,6 @@ class Ui_MainWindow(object):
         self.label_22.setText(QCoreApplication.translate("MainWindow", u"Initialization", None))
         self.label_34.setText(QCoreApplication.translate("MainWindow", u"Filling", None))
         self.filling_scf.setText(QCoreApplication.translate("MainWindow", u"0.5", None))
-        self.do_scf.setText(QCoreApplication.translate("MainWindow", u"Include mean field", None))
         self.solve_scf.setText(QCoreApplication.translate("MainWindow", u"Solve SCF", None))
         self.tabWidget_4.setTabText(self.tabWidget_4.indexOf(self.tab_12), QCoreApplication.translate("MainWindow", u"Basic", None))
         self.label_32.setText(QCoreApplication.translate("MainWindow", u"Mixing", None))

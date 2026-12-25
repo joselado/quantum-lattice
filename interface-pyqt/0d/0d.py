@@ -1,7 +1,5 @@
 #!/usr/bin/env python3
 
-from __future__ import print_function
-
 import sys
 import os
 
@@ -41,14 +39,11 @@ def get_geometry(modify=True):
   lattice_name = getbox("lattice") # get the option
   n = float(get("ribbon_width")) # thickness of the system
   lattices = {
-    "Chain": geometry.chain,
     "Honeycomb": geometry.honeycomb_lattice,
     "Square": geometry.single_square_lattice,
     "Kagome": geometry.kagome_lattice,
     "Lieb": geometry.lieb_lattice,
     "Triangular": geometry.triangular_lattice_tripartite,
-    "Honeycomb zigzag": lambda: geometry.honeycomb_zigzag_ribbon(n),
-    "Honeycomb armchair": lambda: geometry.honeycomb_armchair_ribbon(n),
   }
   g = lattices[lattice_name]()
   rot = get("rotation")*np.pi/180.
@@ -127,14 +122,11 @@ def initialize():
 
 
 _LATTICE_CALLS = {
-  "Chain": "geometry.chain()",
   "Honeycomb": "geometry.honeycomb_lattice()",
   "Square": "geometry.single_square_lattice()",
   "Kagome": "geometry.kagome_lattice()",
   "Lieb": "geometry.lieb_lattice()",
   "Triangular": "geometry.triangular_lattice_tripartite()",
-  "Honeycomb zigzag": "geometry.honeycomb_zigzag_ribbon(%s)",
-  "Honeycomb armchair": "geometry.honeycomb_armchair_ribbon(%s)",
 }
 
 
@@ -153,7 +145,6 @@ def get_pyqula_code():
   width = fv("ribbon_width") # matches get_geometry()'s own float(get("ribbon_width"))
   nsides = str(int(get("nsides"))) # matches get_geometry()'s int(get("nsides"))
   lattice_call = _LATTICE_CALLS[lattice_name]
-  if "%s" in lattice_call: lattice_call = lattice_call % width
 
   lines = [
     "from pyqula import geometry, islands",

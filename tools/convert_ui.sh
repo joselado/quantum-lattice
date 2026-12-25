@@ -9,8 +9,6 @@ qlroot="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 for ui in "$qlroot"/interface-pyqt/*/interface.ui; do
     moddir="$(dirname "$ui")"
-    # quasiperiodic/ is dead/unwired code (predates this script) - leave it alone.
-    [[ "$(basename "$moddir")" == "quasiperiodic" ]] && continue
     pyside6-uic "$ui" -o "$moddir/interface.py"
     echo "converted $ui"
 done

@@ -29,7 +29,6 @@ def _ui_texts():
     out = []
     for ui in sorted(glob.glob(os.path.join(QLROOT, "interface-pyqt", "*", "interface.ui"))):
         mode = os.path.basename(os.path.dirname(ui))
-        if mode == "quasiperiodic": continue
         for w in ET.parse(ui).iter("widget"):
             if w.get("class") not in ("BodyLabel", "PushButton", "CheckBox"): continue
             for prop in w.findall("property"):

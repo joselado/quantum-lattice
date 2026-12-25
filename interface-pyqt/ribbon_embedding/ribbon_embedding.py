@@ -17,8 +17,6 @@ get = window.get  # get the value of a certain variable
 from interfacetk.qh_interface import * # import all the libraries needed
 from interfacetk import common # common routines for all the geometries
 
-common.initialize(qtwrap) # do several common initializations
-
 from interfacetk import interfacetk
 modify_geometry = lambda x: interfacetk.modify_geometry(x,qtwrap)
 select_atoms_removal = lambda: common.select_atoms_removal(get_geometry)

@@ -1,7 +1,5 @@
 #!/usr/bin/env python3
 
-from __future__ import print_function
-
 import sys
 import os
 
@@ -94,13 +92,9 @@ def initialize():
     h.add_rashba(get("rashba"))  # Rashba field
     latticeterms.add_staggered_term(h,"mAF",get("mAF"),getbox("lattice"))  # AF order
     latticeterms.add_lattice_term(h,"kanemele",get("kanemele"),getbox("lattice")) # intrinsic SOC
-    latticeterms.add_lattice_term(h,"antikanemele",get("antikanemele"),getbox("lattice"))
   latticeterms.add_staggered_term(h,"mAB",get("mAB"),getbox("lattice"))  # sublattice imbalance
   h.add_crystal_field(qtwrap.get("crystalfield"))
   h.shift_fermi(get("fermi")) # shift fermi energy
-  latticeterms.add_lattice_term(h,"haldane",get("haldane"),getbox("lattice")) # intrinsic SOC
-  latticeterms.add_lattice_term(h,"antihaldane",get("antihaldane"),getbox("lattice"))
-#  h.add_peierls(get("peierls")) # shift fermi energy
   if abs(get("inplaneb"))>0.0:
       h.add_inplane_bfield(b=get("inplaneb"),phi=get("inplaneb_phi"))
   if hamiltoniantype.wants_nambu(qtwrap):

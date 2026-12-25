@@ -810,11 +810,6 @@ class Ui_MainWindow(object):
 
         self.gridLayout_14.addLayout(self.gridLayout_10, 0, 0, 1, 2)
 
-        self.do_scf = CheckBox(self.tab_12)
-        self.do_scf.setObjectName(u"do_scf")
-
-        self.gridLayout_14.addWidget(self.do_scf, 1, 0, 1, 1)
-
         self.solve_scf = PushButton(self.tab_12)
         self.solve_scf.setObjectName(u"solve_scf")
 
@@ -862,16 +857,6 @@ class Ui_MainWindow(object):
         self.mix_scf.setObjectName(u"mix_scf")
 
         self.gridLayout_12.addWidget(self.mix_scf, 0, 1, 1, 1)
-
-        self.label_33 = BodyLabel(self.tab_11)
-        self.label_33.setObjectName(u"label_33")
-
-        self.gridLayout_12.addWidget(self.label_33, 2, 0, 1, 1)
-
-        self.smearing_scf = LineEdit(self.tab_11)
-        self.smearing_scf.setObjectName(u"smearing_scf")
-
-        self.gridLayout_12.addWidget(self.smearing_scf, 2, 1, 1, 1)
 
         self.label_54 = BodyLabel(self.tab_11)
         self.label_54.setObjectName(u"label_54")
@@ -1404,7 +1389,6 @@ class Ui_MainWindow(object):
         self.label_22.setText(QCoreApplication.translate("MainWindow", u"Initialization", None))
         self.label_34.setText(QCoreApplication.translate("MainWindow", u"Filling", None))
         self.filling_scf.setText(QCoreApplication.translate("MainWindow", u"0.5", None))
-        self.do_scf.setText(QCoreApplication.translate("MainWindow", u"Include mean field", None))
         self.solve_scf.setText(QCoreApplication.translate("MainWindow", u"Solve SCF", None))
 #if QT_CONFIG(tooltip)
         self.label_53.setToolTip(QCoreApplication.translate("MainWindow", u"The Interacting mean field identified", None))
@@ -1416,8 +1400,6 @@ class Ui_MainWindow(object):
         self.label_2.setText(QCoreApplication.translate("MainWindow", u"Number of k-points", None))
         self.nk_scf.setText(QCoreApplication.translate("MainWindow", u"10", None))
         self.mix_scf.setText(QCoreApplication.translate("MainWindow", u"0.9", None))
-        self.label_33.setText(QCoreApplication.translate("MainWindow", u"Smearing", None))
-        self.smearing_scf.setText(QCoreApplication.translate("MainWindow", u"0.01", None))
         self.label_54.setText(QCoreApplication.translate("MainWindow", u"Accuracy", None))
 #if QT_CONFIG(tooltip)
         self.scf_error.setToolTip(QCoreApplication.translate("MainWindow", u"Maximum selfconsistent error for convergence", None))

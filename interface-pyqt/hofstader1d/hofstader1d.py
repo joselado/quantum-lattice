@@ -1,7 +1,5 @@
 #!/usr/bin/env python3
 
-from __future__ import print_function
-
 import sys
 import os
 
@@ -33,8 +31,6 @@ def get_geometry(modify=True):
   lattice_name = getbox("lattice") # get the option
   n = int(get("ribbon_width")) # thickness of the system
   lattices = {
-    "Chain": geometry.chain,
-    "Honeycomb": geometry.honeycomb_lattice,
     "Square": geometry.square_lattice,
     "Kagome": geometry.kagome_lattice,
     "Lieb": geometry.lieb_lattice,
@@ -76,8 +72,6 @@ def initialize():
   h.shift_fermi(get("fermi")) # shift fermi energy
   for term in ("kanemele","haldane","antihaldane"): # honeycomb-only
     latticeterms.add_lattice_term(h,term,get(term),getbox("lattice"))
-#  if abs(get("swave"))>0.0:  h.add_swave(get("swave")) 
-#  h.add_peierls(get("peierls")) # shift fermi energy
   h = h.reduce()
   return h
 
@@ -189,7 +183,6 @@ def show_hofstader():
 # create signals (save_results/load_results are wired automatically by
 # common.finalize_page())
 signals = dict()
-#signals["initialize"] = initialize  # initialize and run
 signals["show_bands"] = show_bands  # show bandstructure
 signals["show_structure"] = show_structure
 signals["show_dos"] = show_dos

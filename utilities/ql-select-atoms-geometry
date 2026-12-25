@@ -1,11 +1,8 @@
 #!/usr/bin/env python3
 
-from __future__ import print_function
 import numpy as np
 import matplotlib.pyplot as plt
-import sys
 
-import matplotlib
 import os, sys
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import plotstyle
@@ -27,11 +24,6 @@ x = m[0]
 y = m[1]
 z = m[2]
 
-# workaround for 1 site
-if len(m.shape)==1:
-    x = [x]
-    y = [y]
-    z = [z]
 
 
 corig = [] # oroginal color
@@ -60,9 +52,6 @@ plt.ion()
 
 def pick_sites(event):
         ind = event.ind
-        # replot
-        try: del red
-        except: pass
         for i in ind:
           isred[i] = not isred[i]
           if isred[i]: c = "red"
@@ -76,12 +65,11 @@ def pick_sites(event):
         for (w,i) in zip(isred,range(len(x))):
           if w: fo.write(str(i)+"\n")
         fo.close()
-#        print("Written selected atoms in "+namefile)
         
 
 fig, ax = plt.subplots()
 fig.set_facecolor(plotstyle.BACKGROUND) # white
-col = ax.scatter(x, y,sorig, corig, picker=True)
+ax.scatter(x, y,sorig, corig, picker=True)
 
 
 for i in range(len(x)): # plot all

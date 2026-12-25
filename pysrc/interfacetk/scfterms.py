@@ -8,13 +8,11 @@ before common.set_formulas(qtwrap) (which needs the "<term>_image"
 labels built below to already exist - unlike single-particle terms, whose
 missing image widget set_formulas() creates itself, see
 common.py:_ensure_formula_image(); mean-field terms don't get that
-treatment since scfterms.build() already places one, images=True by
-default) / window.connect_clicks():
+treatment since scfterms.build() already places one) /
+window.connect_clicks():
 
     from interfacetk import scfterms
-    scfterms.build(qtwrap)  # images=False only if a mode wants the plain
-                             # (image-less) mean-field fields, e.g. for a
-                             # narrower layout
+    scfterms.build(qtwrap)
 
 build() replaces interface.ui's "scf_terms_container" placeholder (a bare
 QWidget Designer already places at the mean-field terms' row) with the
@@ -30,13 +28,10 @@ build() also nests interface.ui's top-level "SCF" tab inside "Terms in
 the Hamiltonian" as a "Many-body interactions" sub-tab, alongside the
 pre-existing fields renamed "Single particle" - see _nest_scf_tab().
 
-build() also replaces interface.ui's Designer-authored "do_scf" CheckBox
-(buried inside Many-body interactions -> Basic) with a SwitchButton
-pinned to the bottom of the whole "Terms in the Hamiltonian" panel -
-visible regardless of which sub-tab is open - see _build_scf_switch_row().
-It keeps the "do_scf" name, so every existing qtwrap.is_checked("do_scf")
-call keeps resolving correctly with no other file needing a change. The
-switch starts off; it's turned on automatically the moment one of the six
+build() also adds the "do_scf" SwitchButton, pinned to the bottom of the
+whole "Terms in the Hamiltonian" panel - visible regardless of which
+sub-tab is open - see _build_scf_switch_row(). No interface.ui defines a
+"do_scf" widget. The switch starts off; it's turned on automatically the moment one of the six
 interaction fields (U/V1/V2/J1/J2/J3) leaves zero (see
 _wire_interaction_field()), but never turned off automatically - a
 manual "off" is expected to stick even if those fields stay non-zero.
@@ -109,7 +104,7 @@ def _wire_interaction_field(form, field):
     field.textEdited.connect(on_edit)
 
 
-def _build_grid(form, parent, terms, images):
+def _build_grid(form, parent, terms):
     layout = QGridLayout(parent)
     for row, (name, text, tooltip, default) in enumerate(terms):
         label = BodyLabel(text, parent)
@@ -130,18 +125,16 @@ def _build_grid(form, parent, terms, images):
         field.textEdited.connect(form._mark_dirty)
         _wire_interaction_field(form, field)
 
-        if images:
-            image = BodyLabel("", parent)
-            image.setObjectName(f"{name}_image")
-            layout.addWidget(image, row, 2)
-            setattr(form, f"{name}_image", image)
+        image = BodyLabel("", parent)
+        image.setObjectName(f"{name}_image")
+        layout.addWidget(image, row, 2)
+        setattr(form, f"{name}_image", image)
 
-    if images:
-        layout.setColumnStretch(1, 0)
-        layout.setColumnStretch(2, 1)
+    layout.setColumnStretch(1, 0)
+    layout.setColumnStretch(2, 1)
 
 
-def build(qtwrap, container="scf_terms_container", grid="gridLayout_10", images=True):
+def build(qtwrap, container="scf_terms_container", grid="gridLayout_10"):
     """Replace `container` with a QTabWidget with "Density-density"
     (U/V1/V2) and "Spin-spin" (J1/J2/J3) tabs, in the same grid cell.
 
@@ -167,8 +160,8 @@ def build(qtwrap, container="scf_terms_container", grid="gridLayout_10", images=
 
     tabs = QTabWidget(parent_widget)
     dd_tab, ss_tab = QWidget(tabs), QWidget(tabs)
-    _build_grid(form, dd_tab, DENSITY_DENSITY, images)
-    _build_grid(form, ss_tab, SPIN_SPIN, images)
+    _build_grid(form, dd_tab, DENSITY_DENSITY)
+    _build_grid(form, ss_tab, SPIN_SPIN)
     tabs.addTab(dd_tab, "Density-density")
     tabs.addTab(ss_tab, "Spin-spin")
     tabs.setObjectName(container)
@@ -179,33 +172,17 @@ def build(qtwrap, container="scf_terms_container", grid="gridLayout_10", images=
     return tabs
 
 
-def _retire_old_checkbox(form):
-    """Remove interface.ui's Designer-authored "do_scf" CheckBox - it's
-    being replaced by the SwitchButton built in _build_scf_switch_row(),
-    which reuses the same "do_scf" attribute name."""
-    old = getattr(form, "do_scf", None)
-    if old is None: return
-    layout = old.parentWidget().layout()
-    if layout is not None: layout.removeWidget(old)
-    old.setParent(None)
-    old.deleteLater()
-
-
 def _build_scf_switch_row(form):
     """Build the SwitchButton pinned to the bottom of the whole "Terms in
-    the Hamiltonian" panel (see _nest_scf_tab()), replacing the old
-    "do_scf" CheckBox that used to live three levels deep inside Many-body
-    interactions -> Basic."""
-    _retire_old_checkbox(form)
+    the Hamiltonian" panel (see _nest_scf_tab())."""
     switch = SwitchButton(form)
     switch.setOnText("SCF: on")
     switch.setOffText("SCF: off")
     switch.setChecked(False)
     switch.setObjectName("do_scf")
     setattr(form, "do_scf", switch)
-    # The old CheckBox got this wired by _AppBase._connect_dirty_tracking()
-    # at page-construction time, before this replaces it - without rewiring
-    # it here, toggling SCF on/off wouldn't bump params_dirty_time(), so
+    # _AppBase._connect_dirty_tracking() ran at page-construction time,
+    # before this switch exists - without wiring it here, toggling SCF on/off wouldn't bump params_dirty_time(), so
     # save_state()'s "are these output files still fresh" check (qlinterface.py)
     # would keep treating results computed under the old on/off state as
     # current even though they now come from a physically different
@@ -312,8 +289,7 @@ def _nest_scf_tab(qtwrap):
 
     # Wrap `inner` so the Hamiltonian-type combobox and SCF switch sit
     # below both sub-tabs, visible regardless of which one is open,
-    # instead of being buried inside Many-body interactions -> Basic like
-    # the CheckBox the switch replaces.
+    # instead of being buried inside Many-body interactions -> Basic.
     wrapper = QWidget()
     outer_layout = QVBoxLayout(wrapper)
     outer_layout.setContentsMargins(0, 0, 0, 0)

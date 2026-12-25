@@ -98,17 +98,6 @@ class Ui_MainWindow(object):
 
         self.gridLayout.addWidget(self.antihaldane, 9, 1, 1, 1)
 
-        self.label_swave = BodyLabel(self.tab_3)
-        self.label_swave.setObjectName(u"label_swave")
-
-        self.gridLayout.addWidget(self.label_swave, 12, 0, 1, 1)
-
-        self.swave = LineEdit(self.tab_3)
-        self.swave.setObjectName(u"swave")
-        self.swave.setEnabled(False)
-
-        self.gridLayout.addWidget(self.swave, 12, 1, 1, 1)
-
         self.label_fermi = BodyLabel(self.tab_3)
         self.label_fermi.setObjectName(u"label_fermi")
 
@@ -672,8 +661,6 @@ class Ui_MainWindow(object):
         self.label_14.setText(QCoreApplication.translate("MainWindow", u"Magnetic field", None))
         self.label_haldane.setText(QCoreApplication.translate("MainWindow", u"Haldane", None))
         self.antihaldane.setText(QCoreApplication.translate("MainWindow", u"0.0", None))
-        self.label_swave.setText(QCoreApplication.translate("MainWindow", u"swave pairing", None))
-        self.swave.setText(QCoreApplication.translate("MainWindow", u"0.0", None))
         self.label_fermi.setText(QCoreApplication.translate("MainWindow", u"Fermi energy", None))
         self.peierls.setText(QCoreApplication.translate("MainWindow", u"0.0", None))
         self.kanemele.setText(QCoreApplication.translate("MainWindow", u"0.0", None))

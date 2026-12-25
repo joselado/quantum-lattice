@@ -1,17 +1,13 @@
 #!/usr/bin/env python3
 
-from __future__ import print_function
 import numpy as np
 import matplotlib.pyplot as plt
-import sys
-import os
 
 
 import argparse
 parser = argparse.ArgumentParser()
 parser.add_argument("--input",default="LDOS.OUT",
         help='Input file with the bands')
-parser.add_argument("--grid",default="False")
 parser.add_argument("--col",default="2")
 
 args = parser.parse_args() # get the arguments
@@ -19,7 +15,6 @@ args = parser.parse_args() # get the arguments
 
 
 
-import matplotlib
 import os, sys
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import plotstyle
@@ -31,8 +26,6 @@ sys.path.append(path) # add library
 from interfacetk import plotpyqt
 
 ###########################################
-import matplotlib.pyplot as plt
-from matplotlib.widgets import Slider, Button, RadioButtons
 
 
 m = np.genfromtxt(args.input,ndmin=2).transpose() # read file
@@ -44,15 +37,8 @@ z = z/np.max(z)
 
 def plot(main):
   fig = plt.gcf()
-  plt.gcf().canvas.setWindowTitle('Local DOS')
   ax = fig.add_subplot(111) # axis for the LDOS
   plt.subplots_adjust(left=0.1, bottom=0.25)
-  t = np.arange(0.0, 1.0, 0.001)
-  a0 = 5
-  f0 = 3
-  plt.axis([0, 1, -10, 10])
-  axcolor = 'lightgoldenrodyellow'
-  smax = 100
   ####################################################
   ax.clear() # clear LDOS
   ax.axis("equal")
@@ -64,27 +50,14 @@ def plot(main):
   if zscale=="linear": pass
   elif zscale=="logabs": scale = np.log(np.abs(scale))
   else: raise
-  sat = main.get_slider("maxsat") # saturation
-  if args.grid=="False":
-      ss = main.get_slider("DOSSize")
-      ss = 1000*ss/np.sqrt(np.max(np.abs(x)))
-      cplot = ax.scatter(x,y,s=ss,c=scale,edgecolor="none",
-                   cmap=main.get_combobox("cmap"),
-                   vmin=main.get_slider("minsat"),
-                   vmax=main.get_slider("maxsat")
-                   )
-      ax.set_facecolor('black')
-  else:
-      nx = len(np.unique(x))
-      ny = len(np.unique(x))
-      zmap = scale.reshape((nx,ny))
-      cplot = plt.imshow(zmap.T, aspect='auto', origin='lower',
-            cmap = plt.get_cmap(main.get_combobox("cmap")),
-            extent = ( np.min(x), np.max(x), np.min(y), np.max(y)),
-            vmin=main.get_slider("minsat"),
-            vmax=main.get_slider("maxsat")
-            )
-        #    interpolation=obj.get_combobox("Interpolation"))
+  ss = main.get_slider("DOSSize")
+  ss = 1000*ss/np.sqrt(np.max(np.abs(x)))
+  cplot = ax.scatter(x,y,s=ss,c=scale,edgecolor="none",
+               cmap=main.get_combobox("cmap"),
+               vmin=main.get_slider("minsat"),
+               vmax=main.get_slider("maxsat")
+               )
+  ax.set_facecolor('black')
   
   plt.axis("equal")
   zoom = main.get_slider("Zoom")
@@ -96,9 +69,8 @@ def plot(main):
 
 
 app,main = plotpyqt.get_interface(plot)
-if args.grid=="False":
-  main.add_slider(label="DOS size",key="DOSSize",
-        vs=np.linspace(1e-3,1.0,50),v0=0.5) # Slider for the dots
+main.add_slider(label="DOS size",key="DOSSize",
+      vs=np.linspace(1e-3,1.0,50),v0=0.5) # Slider for the dots
 main.add_slider(label="Zoom",vs=np.linspace(0.01,1.1,40),v0=1.1) # Slider for the dots
 main.add_slider(label="Max saturation",v0=0.5,key="maxsat",
                              vs=np.linspace(0.,1.0,100)) # Saturation

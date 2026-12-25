@@ -65,11 +65,6 @@ class Ui_MainWindow(object):
 
         self.gridLayout.addWidget(self.label_3, 2, 0, 1, 1)
 
-        self.label_antihaldane = BodyLabel(self.tab_3)
-        self.label_antihaldane.setObjectName(u"label_antihaldane")
-
-        self.gridLayout.addWidget(self.label_antihaldane, 8, 0, 1, 1)
-
         self.kanemele = LineEdit(self.tab_3)
         self.kanemele.setObjectName(u"kanemele")
 
@@ -95,20 +90,10 @@ class Ui_MainWindow(object):
 
         self.gridLayout.addWidget(self.label_mAB, 9, 0, 1, 1)
 
-        self.label_haldane = BodyLabel(self.tab_3)
-        self.label_haldane.setObjectName(u"label_haldane")
-
-        self.gridLayout.addWidget(self.label_haldane, 7, 0, 1, 1)
-
         self.label_swave = BodyLabel(self.tab_3)
         self.label_swave.setObjectName(u"label_swave")
 
         self.gridLayout.addWidget(self.label_swave, 11, 0, 1, 1)
-
-        self.haldane = LineEdit(self.tab_3)
-        self.haldane.setObjectName(u"haldane")
-
-        self.gridLayout.addWidget(self.haldane, 7, 1, 1, 1)
 
         self.label_fermi = BodyLabel(self.tab_3)
         self.label_fermi.setObjectName(u"label_fermi")
@@ -119,11 +104,6 @@ class Ui_MainWindow(object):
         self.exchange.setObjectName(u"exchange")
 
         self.gridLayout.addWidget(self.exchange, 2, 1, 1, 1)
-
-        self.antihaldane = LineEdit(self.tab_3)
-        self.antihaldane.setObjectName(u"antihaldane")
-
-        self.gridLayout.addWidget(self.antihaldane, 8, 1, 1, 1)
 
         self.swave = LineEdit(self.tab_3)
         self.swave.setObjectName(u"swave")
@@ -212,16 +192,6 @@ class Ui_MainWindow(object):
         self.nk_bands.setObjectName(u"nk_bands")
 
         self.gridLayout_2.addWidget(self.nk_bands, 2, 1, 1, 1)
-
-        self.label_16 = BodyLabel(self.tab_5)
-        self.label_16.setObjectName(u"label_16")
-
-        self.gridLayout_2.addWidget(self.label_16, 1, 0, 1, 1)
-
-        self.bands_colormap = ComboBox(self.tab_5)
-        self.bands_colormap.setObjectName(u"bands_colormap")
-
-        self.gridLayout_2.addWidget(self.bands_colormap, 1, 1, 1, 1)
 
 
         self.gridLayout_8.addLayout(self.gridLayout_2, 0, 0, 1, 1)
@@ -443,11 +413,6 @@ class Ui_MainWindow(object):
 
         self.gridLayout_18.addLayout(self.gridLayout_10, 0, 0, 1, 2)
 
-        self.do_scf = CheckBox(self.tab_12)
-        self.do_scf.setObjectName(u"do_scf")
-
-        self.gridLayout_18.addWidget(self.do_scf, 1, 0, 1, 1)
-
         self.solve_scf = PushButton(self.tab_12)
         self.solve_scf.setObjectName(u"solve_scf")
 
@@ -479,16 +444,6 @@ class Ui_MainWindow(object):
         self.mix_scf.setObjectName(u"mix_scf")
 
         self.gridLayout_12.addWidget(self.mix_scf, 0, 1, 1, 1)
-
-        self.label_33 = BodyLabel(self.tab_11)
-        self.label_33.setObjectName(u"label_33")
-
-        self.gridLayout_12.addWidget(self.label_33, 2, 0, 1, 1)
-
-        self.smearing_scf = LineEdit(self.tab_11)
-        self.smearing_scf.setObjectName(u"smearing_scf")
-
-        self.gridLayout_12.addWidget(self.smearing_scf, 2, 1, 1, 1)
 
         self.label_scf_solver = BodyLabel(self.tab_11)
         self.label_scf_solver.setObjectName(u"label_scf_solver")
@@ -701,21 +656,17 @@ class Ui_MainWindow(object):
         self.mAB.setText(QCoreApplication.translate("MainWindow", u"0.0", None))
         self.label_kanemele.setText(QCoreApplication.translate("MainWindow", u"Kane-Mele", None))
         self.label_3.setText(QCoreApplication.translate("MainWindow", u"Exchange field", None))
-        self.label_antihaldane.setText(QCoreApplication.translate("MainWindow", u"Anti-Haldane", None))
         self.kanemele.setText(QCoreApplication.translate("MainWindow", u"0.0", None))
         self.mAF.setText(QCoreApplication.translate("MainWindow", u"0.0", None))
         self.label_rashba.setText(QCoreApplication.translate("MainWindow", u"Rashba", None))
         self.label_mAF.setText(QCoreApplication.translate("MainWindow", u"Antiferromagnetism", None))
         self.label_mAB.setText(QCoreApplication.translate("MainWindow", u"Sublattice imbalance", None))
-        self.label_haldane.setText(QCoreApplication.translate("MainWindow", u"Haldane", None))
         self.label_swave.setText(QCoreApplication.translate("MainWindow", u"swave pairing", None))
-        self.haldane.setText(QCoreApplication.translate("MainWindow", u"0.0", None))
         self.label_fermi.setText(QCoreApplication.translate("MainWindow", u"Fermi energy", None))
 #if QT_CONFIG(tooltip)
         self.exchange.setToolTip(QCoreApplication.translate("MainWindow", u"Exchange field in the system, taken as a vector with component Jx, Jy and Jz", None))
 #endif // QT_CONFIG(tooltip)
         self.exchange.setText(QCoreApplication.translate("MainWindow", u"0.0, 0.0, 0.0", None))
-        self.antihaldane.setText(QCoreApplication.translate("MainWindow", u"0.0", None))
         self.swave.setText(QCoreApplication.translate("MainWindow", u"0.0", None))
         self.label_44.setText(QCoreApplication.translate("MainWindow", u"Strain", None))
         self.strain.setText(QCoreApplication.translate("MainWindow", u"0.0", None))
@@ -735,7 +686,6 @@ class Ui_MainWindow(object):
         self.label_9.setText(QCoreApplication.translate("MainWindow", u"Number of k-points", None))
         self.label_15.setText(QCoreApplication.translate("MainWindow", u"Operator", None))
         self.nk_bands.setText(QCoreApplication.translate("MainWindow", u"100", None))
-        self.label_16.setText(QCoreApplication.translate("MainWindow", u"Colormap", None))
         self.show_bands.setText(QCoreApplication.translate("MainWindow", u"Band structure", None))
         self.tabWidget_3.setTabText(self.tabWidget_3.indexOf(self.tab_5), QCoreApplication.translate("MainWindow", u"Bands", None))
         self.label_50.setText(QCoreApplication.translate("MainWindow", u"Number of k-points", None))
@@ -777,15 +727,12 @@ class Ui_MainWindow(object):
         self.label_22.setText(QCoreApplication.translate("MainWindow", u"Initialization", None))
         self.label_34.setText(QCoreApplication.translate("MainWindow", u"Filling", None))
         self.filling_scf.setText(QCoreApplication.translate("MainWindow", u"0.5", None))
-        self.do_scf.setText(QCoreApplication.translate("MainWindow", u"Include mean field", None))
         self.solve_scf.setText(QCoreApplication.translate("MainWindow", u"Solve SCF", None))
         self.tabWidget_4.setTabText(self.tabWidget_4.indexOf(self.tab_12), QCoreApplication.translate("MainWindow", u"Basic", None))
         self.label_32.setText(QCoreApplication.translate("MainWindow", u"Mixing", None))
         self.label_14.setText(QCoreApplication.translate("MainWindow", u"Number of k-points", None))
         self.nk_scf.setText(QCoreApplication.translate("MainWindow", u"10", None))
         self.mix_scf.setText(QCoreApplication.translate("MainWindow", u"0.9", None))
-        self.label_33.setText(QCoreApplication.translate("MainWindow", u"Smearing", None))
-        self.smearing_scf.setText(QCoreApplication.translate("MainWindow", u"0.01", None))
         self.label_scf_solver.setText(QCoreApplication.translate("MainWindow", u"Solver", None))
         self.scf_solver.setItemText(0, QCoreApplication.translate("MainWindow", u"linear_mixing", None))
         self.scf_solver.setItemText(1, QCoreApplication.translate("MainWindow", u"error_gradient", None))

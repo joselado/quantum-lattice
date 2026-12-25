@@ -42,11 +42,6 @@ profile between them. Every part has the same fields:
 - Rashba: the spin-orbit coupling of a part with broken mirror symmetry,
   for instance the layer at a surface.
 - Kane-Mele: the intrinsic spin-orbit coupling of a honeycomb-type lattice.
-- Haldane: a complex second-neighbor hopping that breaks time-reversal
-  symmetry.
-- Anti-Haldane: the Haldane hopping with opposite sign on the two
-  sublattices. On the honeycomb lattice it shifts the two valleys in opposite
-  directions in energy and opens no gap.
 - Sublattice imbalance: opposite onsite energies on the two sublattices.
 - Antiferromagnetism: opposite exchange fields on the two sublattices.
 - swave pairing: an onsite superconducting order parameter, for a
@@ -154,7 +149,7 @@ increase Number of k-points before you lower Smearing.
   bond, so Strain does nothing there.
 - Kane-Mele is shown on Diamond, where it is the spin-orbit coupling of the
   Fu-Kane-Mele topological insulator, and on Hyperhoneycomb. Haldane and
-  Anti-Haldane give nothing on these lattices, so they are not shown. Sublattice imbalance and
+  Anti-Haldane give nothing on these lattices, so this page does not have them. Sublattice imbalance and
   Antiferromagnetism are shown only on Diamond and Hyperhoneycomb, the
   lattices with two sublattices. The same rule hides them in every part
   tab, including the tabs of parts 3 to 6.

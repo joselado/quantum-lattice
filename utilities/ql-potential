@@ -1,12 +1,8 @@
 #!/usr/bin/env python3
 
-from __future__ import print_function
 import numpy as np
 import matplotlib.pyplot as plt
-import sys
-import os
 
-import matplotlib
 import os, sys
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import plotstyle
@@ -20,10 +16,8 @@ def getfig(main):
   x = m[0] # x position
   y = m[1] # y position
   z = m[int(args.col)] # z position
-#  print("Maximum value is ",np.max(np.abs(z)))
   size = np.power(main.get_slider("Size"),4)
   scale = 100*size
-  zsign = np.sign(z) # sign
   plt.title(str(len(x))+" atoms")
   plt.scatter(x,y,color=plotstyle.PRIMARY,s=1)
   color = z
@@ -43,8 +37,7 @@ def getfig(main):
           edgecolor="none",cmap=args.cmap,
           vmin=minc,vmax=maxc)
   if args.colorbar=="true":
-    cb = fig.colorbar(cplot,ticks=[minc,maxc])
-#    cb.ax.set_yticklabels(["Min",'Max'])
+    fig.colorbar(cplot,ticks=[minc,maxc])
   plt.xticks([])
   plt.yticks([])
   plt.axis("equal")

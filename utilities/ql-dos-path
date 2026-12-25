@@ -1,12 +1,8 @@
 #!/usr/bin/env python3
 
-from __future__ import print_function
 import numpy as np
 import matplotlib.pyplot as plt
-from scipy.interpolate import interp2d
-import sys
 
-import matplotlib
 import os, sys
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import plotstyle
@@ -46,18 +42,12 @@ for (l,i) in zip(linepoint,inds): # loop over indexes
 zarr = np.array(zarr).transpose() # convert to 2d array
 
 
-# get the interpolation function
-#fun2d = interp2d(linepoint,m[0],zarr)
 
 
-#z = z/(np.abs(y)+0.001)
-#z = np.log(z)
 
 
-levels = levels = np.linspace(np.min(z),np.max(z), 200)
+levels = np.linspace(np.min(z),np.max(z), 200)
 plt.contourf(linepoint,m[0],zarr,cmap=plt.get_cmap("seismic"),levels=levels)
-#plt.scatter(x,y,c=-z,cmap=plt.get_cmap("seismic"),edgecolor="none",s=60)
-#plt.tricontourf(x,y,z)
 
 plt.xlabel("Point in the path")
 plt.ylabel("Energy")

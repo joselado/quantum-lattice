@@ -3,8 +3,6 @@
 
 import numpy as np
 import pylab as py
-import sys
-import matplotlib
 
 import os, sys
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
@@ -25,7 +23,6 @@ for i in range(nfiles):
   fig.set_facecolor(plotstyle.BACKGROUND)
   py.scatter(x,y,label=name,color=plotstyle.PRIMARY,marker="o",s=4)
   py.xlim([min(x),max(x)])
-#py.legend()
 
 py.xlabel("Parameter")
 py.ylabel("Eigenvalues")

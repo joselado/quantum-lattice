@@ -1,7 +1,5 @@
 #!/usr/bin/env python3
 
-from __future__ import print_function
-
 import sys
 import os
 
@@ -26,9 +24,6 @@ from interfacetk.ql_interface import * # import all the libraries needed
 from interfacetk import common # common routines for all the geometries
 common.initialize(qtwrap) # do several common initializations
 qtwrap.set_combobox("dos_operator",common.OPERATOR_LIST)
-
-from interfacetk import interfacetk
-modify_geometry = lambda x: interfacetk.modify_geometry(x,qtwrap)
 
 import calc # this mode's own geometry/Hamiltonian-building code, kept
             # importable on its own (no page/QApplication side effects) so
@@ -60,7 +55,6 @@ latticeterms.connect(qtwrap,lambda: getbox("lattice"),dimensionality=1,
 _LATTICE_CALLS = {
   "Chain": "geometry.chain()",
   "Bichain": "geometry.bichain()",
-  "Honeycomb": "geometry.honeycomb_lattice()",
   "Square": "geometry.square_lattice()",
   "Kagome": "geometry.kagome_lattice()",
   "Lieb": "geometry.lieb_lattice()",
@@ -73,7 +67,7 @@ _LATTICE_CALLS = {
 # hardcoded here since it only depends on lattice_name, not on any UI
 # value, so it can be decided at code-generation time the same way
 # get_geometry()'s runtime check would resolve for that same name
-_NEEDS_RIBBON = {"Honeycomb","Square","Kagome","Lieb","Triangular"}
+_NEEDS_RIBBON = {"Square","Kagome","Lieb","Triangular"}
 
 
 def get_pyqula_code():

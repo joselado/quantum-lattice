@@ -66,13 +66,9 @@ def add_atoms_colored(pl,xyz,scalars,radius=None,cmap="cool",opacity=1.0,show_sc
     """Like add_atoms above (true shaded spheres in world/data
     coordinates - fixed physical size, independent of camera zoom), but
     colored per-atom by a scalar (e.g. layer height) instead of one
-    flat color. Use this instead of add_scaled_points when the points
-    represent atoms: add_scaled_points sizes/renders points in *screen*
-    pixels via VTK's point rendering, so their apparent size stays
-    fixed in pixels rather than shrinking/growing with the rest of the
-    scene as the camera zooms - fine for a weight-encoded overlay (e.g.
-    ql-wave's wavefunction amplitude), wrong for atoms that should look
-    like part of the 3D structure."""
+    flat color. Do not draw atoms with VTK's point rendering instead: it
+    sizes points in *screen* pixels, so they would not shrink/grow with
+    the rest of the scene as the camera zooms."""
     points = np.asarray(xyz).T
     if radius is None: radius = nearest_neighbor_distance(points)/3.0
     cloud = pv.PolyData(points)
@@ -82,18 +78,6 @@ def add_atoms_colored(pl,xyz,scalars,radius=None,cmap="cool",opacity=1.0,show_sc
     pl.add_mesh(glyph,scalars="scalars",cmap=cmap,opacity=opacity,
                 show_scalar_bar=show_scalar_bar)
     return points
-
-
-def add_scaled_points(pl,xyz,scalars,color=None,cmap="viridis",point_size=30,opacity=0.6):
-    """Draw points scaled/colored by a per-point scalar (e.g. LDOS weight)"""
-    points = np.asarray(xyz).T
-    cloud = pv.PolyData(points)
-    cloud["scalars"] = np.asarray(scalars)
-    kwargs = dict(render_points_as_spheres=True,scalars="scalars",
-                  point_size=point_size,opacity=opacity,show_scalar_bar=False)
-    if color is not None: kwargs["color"] = color
-    else: kwargs["cmap"] = cmap
-    pl.add_mesh(cloud,**kwargs)
 
 
 def bonds_between(rs1,rs2,dmin=0.0,dmax=1.1):
@@ -134,23 +118,6 @@ def add_cell(pl,edges,color="yellow",radius=0.03):
     rs2 = np.array([e[1] for e in edges])
     pairs = [(i,i) for i in range(len(edges))]
     return add_bonds(pl,rs1,rs2,pairs=pairs,color=color,radius=radius)
-
-
-def add_arrows(pl,xyz,vec,color="red",mag=1.0):
-    """Draw arrows at positions xyz with direction/magnitude vec"""
-    points = np.asarray(xyz).T
-    directions = np.asarray(vec).T
-    pl.add_arrows(points,directions,mag=mag,color=color)
-
-
-def add_trisurf(pl,x,y,z,cmap="viridis"):
-    """Delaunay-triangulated surface through scattered (x,y,z) points"""
-    points = np.column_stack([x,y,z])
-    cloud = pv.PolyData(points)
-    cloud["z"] = z
-    surf = cloud.delaunay_2d()
-    pl.add_mesh(surf,scalars="z",cmap=cmap,show_scalar_bar=False)
-    return surf
 
 
 def enable_point_picking(pl,points,callback):

@@ -163,7 +163,7 @@ class _LazyPage(QWidget):
     can't tolerate that racing against a handler's own chdir on its
     worker thread. Claiming the busy lock (qtwrap.try_acquire_busy(),
     the same lock a handler click claims) and only then building, rather
-    than checking qtwrap.is_busy() first and building afterwards as two
+    than checking whether it is busy first and building afterwards as two
     separate steps, is what closes the race where both could see "free"
     at the same instant and then chdir concurrently. The user just sees
     the "Loading..." placeholder a little longer; the shell retries
@@ -592,7 +592,7 @@ class Shell(FluentWindow):
   def _add_cancel_button(self):
     """Cancel control for a subprocess-based calculation (see
     qtwrap.run_calculation_subprocess()/cancel_current_calculation()) - a
-    single control here rather than per-page, since is_busy() is already a
+    single control here rather than per-page, since the busy lock is already a
     single process-wide flag and only one calculation ever runs at a time
     regardless of which page started it. Only a handful of handlers are
     migrated to the killable subprocess path so far (see each mode's own
@@ -600,7 +600,7 @@ class Shell(FluentWindow):
     still the old in-process kind, or nothing is running at all, is a
     harmless no-op with its own InfoBar, rather than trying to track every
     busy-vs-cancellable transition with a second signal alongside
-    is_busy()/on_busy_free()."""
+    try_acquire_busy()/on_busy_free()."""
     container = QWidget(self.navigationInterface)
     layout = QHBoxLayout(container)
     layout.setContentsMargins(20,8,16,8)

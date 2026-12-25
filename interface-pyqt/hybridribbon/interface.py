@@ -645,11 +645,6 @@ class Ui_MainWindow(object):
 
         self.gridLayout_scf_18.addLayout(self.gridLayout_scf_10, 0, 0, 1, 2)
 
-        self.do_scf = CheckBox(self.tab_scf_basic)
-        self.do_scf.setObjectName(u"do_scf")
-
-        self.gridLayout_scf_18.addWidget(self.do_scf, 1, 0, 1, 1)
-
         self.solve_scf = PushButton(self.tab_scf_basic)
         self.solve_scf.setObjectName(u"solve_scf")
 
@@ -987,7 +982,6 @@ class Ui_MainWindow(object):
         self.label_scf_22.setText(QCoreApplication.translate("MainWindow", u"Initialization", None))
         self.label_scf_34.setText(QCoreApplication.translate("MainWindow", u"Filling", None))
         self.filling_scf.setText(QCoreApplication.translate("MainWindow", u"0.5", None))
-        self.do_scf.setText(QCoreApplication.translate("MainWindow", u"Include mean field", None))
         self.solve_scf.setText(QCoreApplication.translate("MainWindow", u"Solve SCF", None))
         self.tabWidget_scf_bc.setTabText(self.tabWidget_scf_bc.indexOf(self.tab_scf_basic), QCoreApplication.translate("MainWindow", u"Basic", None))
         self.label_scf_32.setText(QCoreApplication.translate("MainWindow", u"Mixing", None))

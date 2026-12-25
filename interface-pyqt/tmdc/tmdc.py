@@ -10,7 +10,6 @@ sys.path.append(qlroot+"/pysrc/") # python libraries
 
 from interfacetk import qtwrap # import the library with simple wrappaers to qt4
 get = qtwrap.get  # get the value of a certain variable
-getbox = qtwrap.getbox  # get the value of a certain variable
 window = qtwrap.new_page(os.path.dirname(os.path.realpath(__file__))) # this mode's page
 
 
@@ -21,7 +20,6 @@ common.initialize(qtwrap) # do several common initializations
 
 pickup_hamiltonian = lambda: common.pickup_hamiltonian(qtwrap,initialize)
 
-qtwrap.set_combobox("bands_color",common.OPERATOR_LIST)
 qtwrap.set_combobox("dos_operator",common.OPERATOR_LIST)
 
 # filters the operator menus only (restrict_widgets=False): NbSe2 is

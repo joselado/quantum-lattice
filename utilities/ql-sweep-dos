@@ -2,9 +2,7 @@
 
 
 import pylab as py
-import sys
 import numpy as np
-import matplotlib
 import os, sys
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import plotstyle
@@ -20,7 +18,6 @@ fig.set_facecolor(plotstyle.BACKGROUND)
 name = sys.argv[1]  # name of the file
 
 m = py.genfromtxt(name).transpose()
-x = m[0]
 y = m[1]
 z = m[2]
 
@@ -34,14 +31,11 @@ nx = len(z)/ny
 nx = int(nx)
 ny = int(ny)
 
-#nx = 20
-#ny = len(z)//nx
 
 
 
 print("Detected",nx,ny,"grid")
 
-Z = np.abs(z).reshape(nx,ny) # makes a (Zy,Zx) matrix out of z
 Z = z.reshape(nx,ny) # makes a (Zy,Zx) matrix out of z
 T = Z.T              # transposes the matrix (Zx,Zy)
 
@@ -53,15 +47,11 @@ z_inter = T
 
 vmax = np.percentile(z_inter,95)
 
-#py.subplot(1,2,1)
-#py.contour(x,y,z_inter,300,cmap = py.get_cmap("hot"))
 minx = np.min(m[0])
 maxx = np.max(m[0])
 miny = np.min(m[1])
 maxy = np.max(m[1])
 py.imshow(z_inter, aspect='auto', origin='lower',cmap = py.get_cmap("hot"), extent = ( minx, maxx, miny, maxy),interpolation='bicubic',vmax=vmax)
-#py.xticks([])
-#py.yticks([])
 
 py.xlabel("Parameter")
 py.ylabel("Energy [t]")

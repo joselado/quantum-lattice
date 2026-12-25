@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 
-from __future__ import print_function
 import numpy as np
 import matplotlib.pyplot as plt
 import sys
@@ -16,7 +15,6 @@ from interfacetk import plotpyqt
 
 
 import matplotlib
-import os, sys
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import plotstyle
 plotstyle.apply()
@@ -30,12 +28,6 @@ parser.add_argument("--dim",default=0,
         help='Dimension of the system')
 parser.add_argument("--cblabel",default="",
         help='Colorbar label')
-parser.add_argument("--show",default="True",
-        help='Show the bandstructure')
-parser.add_argument("--yscale",default="1.0",
-        help='Scale of the y axis')
-parser.add_argument("--cmap",default="RGB",
-        help='Color map')
 parser.add_argument("--filling",default="True",
         help='Filling')
 parser.add_argument("--scale",default="False",
@@ -43,7 +35,6 @@ parser.add_argument("--scale",default="False",
 
 args = parser.parse_args() # get the arguments
 
-from os import system as sh
 
 m = np.genfromtxt(args.input).transpose()
 
@@ -51,10 +42,8 @@ def getplot(obj):
   """ Plots the bandstructure from BANDS.OUT"""
   fig = plt.figure(obj.figure.number)
   # the color map
-  import numpy as np
   cdict={'red': ((0., 0, 0),(0.6,0.0,0.0),(1, 1.0, 1.0)), 'green': ((0., 0.0, 0.0),(0.4,1.0,1.0),(0.6,1.0,1.0),(1, 0.0, 0.0)), 'blue': ((0., 1.0, 1.0),(0.4,0.0,0.0), (1, 0.0, 0.0))}
   cdict_v2={'red': ((0., 0, 0),(0.6,0.0,0.0),(1, 1.0, 1.0)), 'green': ((0., 0.0, 0.0),(1.0,0.0,0.0),), 'blue': ((0., 1.0, 1.0),(0.4,0.0,0.0), (1, 0.0, 0.0))}
-  import matplotlib
   rgb_cmap = matplotlib.colors.LinearSegmentedColormap('my_colormap',cdict,256)
   rb_cmap = matplotlib.colors.LinearSegmentedColormap('my_colormap',cdict_v2,256)
   
@@ -68,9 +57,7 @@ def getplot(obj):
   if args.dim=="0": k = range(len(m[0])) # indexes
   else: k = (k - np.min(k))/(np.max(k) -np.min(k))
   e = m[1] # default x axis
-  xlabel = "K-path" # default
   # plot a rectangle in the ocupied levels
-  from matplotlib.patches import Rectangle
   if args.filling=="True":
       plt.fill_between(sorted(k),min(e)-3.0,0,color=plotstyle.FILL)
   scale = obj.get_slider("size") # scale
@@ -84,21 +71,21 @@ def getplot(obj):
           scale = scale*(1.- (np.abs(color)/np.max(np.abs(color)))**2)
       else: raise
   if not draw_color:  # plot without color
-    col = plt.scatter(k,e, color=plotstyle.PRIMARY,s=obj.get_slider("size"))
+    plt.scatter(k,e, color=plotstyle.PRIMARY,s=obj.get_slider("size"))
     fig.subplots_adjust(0.3,0.3)
   if draw_color: # plot with color
     fig.subplots_adjust(0.3,0.1)
-    args.cmap = obj.get_combobox("cmap") # get the colormap
-    if args.cmap=="RGB": cmap = rgb_cmap # red-green-blue colormap
-    elif args.cmap=="RB": cmap = rb_cmap # red-green-blue colormap
-    else: cmap = plt.get_cmap(args.cmap) # get the colormap
+    cmap = obj.get_combobox("cmap") # get the colormap
+    if cmap=="RGB": cmap = rgb_cmap # red-green-blue colormap
+    elif cmap=="RB": cmap = rb_cmap # red-green-blue colormap
+    else: cmap = plt.get_cmap(cmap) # get the colormap
     sat = obj.get_slider("sat") # saturation
     if sat>0.:
         zmax = np.max(np.abs(color))*(1.-sat) # maximum
         color = m[2].copy()
         color[color>zmax] = zmax
         color[color<-zmax] = -zmax
-    col = plt.scatter(k,e,c=color,cmap=cmap, edgecolors='none',
+    plt.scatter(k,e,c=color,cmap=cmap, edgecolors='none',
             s=scale)
     from matplotlib import ticker
     cb = plt.colorbar(orientation="horizontal")
@@ -120,12 +107,9 @@ def getplot(obj):
   ylab.set_fontsize(30) # label of the y xis
   xlab.set_fontsize(30) # label of the y xis
   fig.set_facecolor(plotstyle.BACKGROUND)  # set the layout in white
-  bandstructure = plt.gcf()
 # add the lines in the bandstructure
   if args.dim=="0": # zero dimensional
       plt.xlabel("State index")
-#  elif args.dim=="1": # zero dimensional
-#      plt.xticks([0.,0.5,1.],["$\Gamma$","$X$","$\Gamma$"])
   elif args.dim in ["1","2"]: # two dimensional
     try: 
         ll = open("BANDLINES.OUT","r").readlines()

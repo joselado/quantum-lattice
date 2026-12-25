@@ -46,7 +46,7 @@ class DictForm:
         entry = self._snapshot.get(name)
         return default if entry is None else entry["value"]
 
-    def get(self,name,string=False,default=0.0,call=True):
+    def get(self,name,string=False,default=0.0):
         # mirrors qtwrap.get()'s own contract exactly: never raises to the
         # caller, always falls back to `default` on anything unparseable -
         # including a malformed position-dependent expression (haldane/
@@ -62,7 +62,6 @@ class DictForm:
             try:
                 return float(v)
             except (TypeError,ValueError):
-                if not call: raise
                 out = str(v).replace("\n","")
                 if "import os" in out: raise ValueError("suspicious field value: %r"%out)
                 a = eval("lambda r: "+out)

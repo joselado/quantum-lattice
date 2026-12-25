@@ -1,7 +1,5 @@
 #!/usr/bin/env python3
 
-from __future__ import print_function
-
 import sys
 import os
 
@@ -59,8 +57,6 @@ PART_FIELDS = [
   ("exchange","Exchange field"),
   ("rashba","Rashba"),
   ("kanemele","Kane-Mele"),
-  ("haldane","Haldane"),
-  ("antihaldane","Anti-Haldane"),
   ("mAB","Sublattice imbalance"),
   ("mAF","Antiferromagnetism"),
   ("swave","swave pairing"),
@@ -113,12 +109,9 @@ def initialize():
     if check("kanemele"): latticeterms.add_lattice_term(h,"kanemele",fint("kanemele"),getbox("lattice")) # intrinsic SOC
   if check("mAB"): latticeterms.add_staggered_term(h,"mAB",fint("mAB"),getbox("lattice"))  # sublattice imbalance
   h.shift_fermi(fint("fermi")) # shift fermi energy
-  if check("haldane"): latticeterms.add_lattice_term(h,"haldane",fint("haldane"),getbox("lattice")) # intrinsic SOC
-  if check("antihaldane"): latticeterms.add_lattice_term(h,"antihaldane",fint("antihaldane"),getbox("lattice"))
   if hamiltoniantype.wants_nambu(qtwrap):
       h.setup_nambu_spinor() # establish the BdG structure even if swave is left at zero
       if check("swave"):  h.add_swave(fint("swave"))
-#  h.add_peierls(get("peierls")) # shift fermi energy
   return h
 
 
@@ -162,7 +155,6 @@ def show_structure():
   g.write()
   g.write_profile(np.sign(g.z),name="PROFILE.OUT",normal_order=True,nrep=1)
   execute_script("ql-structure --input PROFILE.OUT --color True")
-#  execute_script("ql-structure  ")
 
 
 def show_structure_3d():

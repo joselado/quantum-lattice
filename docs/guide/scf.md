@@ -127,8 +127,8 @@ longer offered, the menu falls back to the first one available.
   mode has no such field and uses the same criterion with a fixed
   $10^{-5}$.
 - **Smearing**: a thermal broadening of the occupations inside the loop,
-  which helps a metal to converge. Note that the Sheets and 3D crystals
-  pages show this field, but their solve does not use it.
+  which helps a metal to converge. The Sheets and 3D crystals pages do not
+  have this field, since their solve uses no smearing.
 - **Solver**: the algorithm of the loop. **linear_mixing**, the default, is
   the simple fixed-point iteration with the mixing above. **error_gradient**
   minimizes the self-consistency error directly, and can help where linear

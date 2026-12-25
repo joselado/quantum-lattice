@@ -42,8 +42,11 @@ defeating the "Spinless" choice regardless of the UI hiding its field.
 add_haldane/add_antihaldane/add_sublattice_imbalance carry no such
 side effect (they adapt to whatever h.has_spin already is via
 spinless2full()), so they need no spin guard - only the five
-SPIN_FORCING_TERMS below need one on the actual add_*() call, on top of
-the visibility hide every SPIN_TERMS field also gets. (mAB and mAF also
+single-particle SPIN_TERMS (exchange, kanemele, antikanemele, rashba, mAF)
+need one on the actual add_*() call, on top of the visibility hide every
+SPIN_TERMS field also gets. U/J1/J2/J3 are not add_*()'d: they are SCF
+interaction parameters, which common.py's solves do not pass for a
+spinless Hamiltonian. (mAB and mAF also
 go through latticeterms.add_staggered_term() rather than being called
 directly, for a different reason: pyqula refuses both on a geometry
 without the sublattice structure they stagger.)
@@ -64,15 +67,6 @@ DEFAULT_TYPE = "Spinful"
 SPIN_TERMS = ["exchange", "kanemele", "antikanemele", "rashba", "mAF",
               "U", "J1", "J2", "J3"]
 PAIRING_TERMS = ["swave", "pwave"]
-
-# The subset of SPIN_TERMS that are actual single-particle add_*() calls a
-# mode's generate/initialize() must skip outright for "Spinless" (rather
-# than call with a zero value) - see this module's docstring. U/J1/J2/J3
-# aren't add_*()'d directly; they're SCF interaction parameters routed by
-# the `if h.has_spin:` branch in common.solve_scf()/
-# solve_scf_identify_symmetry_breaking()/pyqula_code_scf_block(), which
-# passes none of them (U=0) for a spinless Hamiltonian.
-SPIN_FORCING_TERMS = ["exchange", "kanemele", "antikanemele", "rashba", "mAF"]
 
 # Calculation buttons whose result is a spin quantity, so they can only
 # fail on a spinless Hamiltonian: latticeterms.apply_term_restrictions()

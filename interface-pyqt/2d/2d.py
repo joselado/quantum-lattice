@@ -1,7 +1,5 @@
 #!/usr/bin/env python3
 
-from __future__ import print_function
-
 import sys
 import os
 
@@ -30,9 +28,7 @@ modify_geometry = lambda x: interfacetk.modify_geometry(x,qtwrap)
 select_atoms_removal = lambda: common.select_atoms_removal(get_geometry)
 pickup_hamiltonian = lambda: common.pickup_hamiltonian(qtwrap,initialize,do_scf=True,solve=solve_scf)
 
-qtwrap.set_combobox("bands_color",common.OPERATOR_LIST)
 qtwrap.set_combobox("fs_operator",common.OPERATOR_LIST)
-qtwrap.set_combobox("operator_kdos",common.OPERATOR_LIST)
 qtwrap.set_combobox("dos_operator",common.OPERATOR_LIST)
 qtwrap.set_combobox("sweep_parameter",common.SWEEP_PARAMETERS)
 
@@ -154,7 +150,6 @@ def show_dosbands():
                    delta=get("delta_kbands"),
                    ntries=int(get("nv_kbands")),nk=nk,operator=op)
   execute_script("ql-dosbands --input KDOS_BANDS.OUT ")
-#  execute_script("ql-map2d --input KDOS_BANDS.OUT --xlabel k --ylabel E/t --zlabel A --show_cuts False --title 'Spectral function'")
 
 
 

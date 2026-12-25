@@ -20,7 +20,7 @@ shell, see `CLAUDE.md`), which changes one of these blockers but not the others:
   the Chaquopy route (Phase 0 below) stalls.
 - **`numba`** JIT-compiles via `llvmlite`/LLVM, which has no viable Android build.
   Unaffected by the PySide6 migration.
-- **PyVista/VTK** (used by the `ql-moments`/`ql-magnetism`/`ql-structure3d`/`ql-plot3d`
+- **PyVista/VTK** (used by the `ql-moments`/`ql-structure3d`/`ql-structure-tbg`
   utilities) would require cross-compiling VTK for Android — a project of its own.
   Unaffected by the PySide6 migration.
 
@@ -84,8 +84,8 @@ a plain Python package with no PySide6 imports and no file-based handoff:
 
 Mechanical but large — do it one lattice mode at a time. Start with `2d` and `0d` as
 the MVP; defer `tbg`, `hybridfilm`, `hybridribbon`, `heavyfermion`,
-`multilayergraphene`, `impurity_embedding`, `tmdc`, `hofstader1d`, `huge_0d`,
-`quasiperiodic` until the pattern is proven.
+`multilayergraphene`, `impurity_embedding`, `tmdc`, `hofstader1d`, `huge_0d`
+until the pattern is proven.
 
 ## Phase 2 — Android shell
 
@@ -94,7 +94,8 @@ functions via Chaquopy, with native charts fed by the returned arrays.
 
 ## Phase 3 — decide fate of 3D features
 
-`ql-moments`, `ql-magnetism`, `ql-structure3d`, `ql-plot3d` are PyVista-only. Decide
+`ql-moments`, `ql-structure3d`, `ql-structure-tbg` and `ql-remove-atoms-geometry-3d`
+are PyVista-only. Decide
 per feature:
 
 - drop from mobile v1,

@@ -15,8 +15,6 @@ from interfacetk import plotpyqt
 ### script for ploting DOS.OUT ###
 
 
-import matplotlib
-import os, sys
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import plotstyle
 plotstyle.apply()
@@ -27,41 +25,29 @@ import argparse
 parser = argparse.ArgumentParser()
 parser.add_argument("--input",default="DOS.OUT",
         help='Input file with the dos')
-parser.add_argument("--integrated",default="False",
-        help='Integrated DOS')
 args = parser.parse_args() # get the arguments
 name = args.input
 m = np.genfromtxt(name).transpose()
 
 
-from scipy.signal import savgol_filter
 
 def getplot(obj):
   # cretae figure and adjust subplot
   fig = plt.figure(obj.figure.number)
   fig.clear()
   fig.subplots_adjust(0.2,0.2)
-  currentfig = plt.gcf()
-  currentfig.canvas.setWindowTitle('Density of states')
   
-  import sys
-  num_dos = len(m) - 1
   e = m[0]
   d = m[1]
-#  win = int(len(d)*0.1*obj.get_slider("Smoothness"))
   # delta for the convolution
   de = (max(e)-min(e)) # energy window
   delta = obj.get_slider("Smoothness")*50*de/len(e) # delta
   ewin = (1.01 - obj.get_slider("ewin"))*de/2 # energy window
   if delta>0: 
-#      d = savgol_filter(d,2*win+1,3)
       conv = delta/(e**2+delta**2)/np.pi # convolution
       d = np.convolve(d,conv,mode="same")*de/len(e)
   # first subplot
-  if args.integrated=="True":
-      splot = plt.subplot(2,1,1)
-  else:
-      splot = plt.subplot(1,1,1)
+  splot = plt.subplot(1,1,1)
   splot.set_title("DOS")
   splot.plot(e,d,color=plotstyle.PRIMARY)
   splot.set_xlim([min(e),max(e)])
@@ -78,20 +64,6 @@ def getplot(obj):
   splot.set_ylim([0.,np.max(d[abs(e)<ewin])*obj.get_slider("dwin")])  
   splot.set_xlim([-ewin,ewin])  
   plt.locator_params(nbins=4)
-  # now the integral of the DOS
-  if args.integrated=="True":
-      iplot = plt.subplot(2,1,2)
-      iplot.set_title("Integrated DOS")
-      from scipy.integrate import cumtrapz
-      di = cumtrapz(d,e)
-      ei = np.array(e[0:len(e)-1]) # energies for integrated DOS
-      imin = np.where(ei==np.min(ei[ei>0])) # minimum energy
-      di = di -di[imin[0]] # set zero density in zero
-      iplot.plot(e[0:len(e)-1],di,c=plotstyle.PRIMARY)
-      iplot.set_xlim([-ewin,ewin])  
-      iplot.set_ylim([min(di[abs(ei)<ewin]),max(di[abs(ei)<ewin])])  
-      iplot.set_xlabel("Energy [t]")
-      iplot.set_ylabel("Integrated $DOS$")
   fig.set_facecolor(plotstyle.BACKGROUND)
   plt.locator_params(nbins=4)
   return fig

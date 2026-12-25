@@ -1,7 +1,5 @@
 #!/usr/bin/env python3
 
-from __future__ import print_function
-
 import sys
 import os
 
@@ -67,7 +65,6 @@ def get_geometry(modify=True):
   n = int(get("ribbon_width")) # thickness of the system
   lattices = {
     "Chain": geometry.chain,
-    "Honeycomb": geometry.honeycomb_lattice,
     "Square": geometry.square_lattice,
     "Kagome": geometry.kagome_lattice,
     "Lieb": geometry.lieb_lattice,

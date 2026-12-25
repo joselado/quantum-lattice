@@ -1,9 +1,7 @@
 #!/usr/bin/env python3
 
 
-import sys
 import numpy as np
-import matplotlib
 import matplotlib.pyplot as plt
 
 import os, sys
@@ -41,9 +39,6 @@ def getplot(obj):
     ny = len(ux)
     nx = len(uy)
     z2d = z.reshape(ny,nx) # makes a (Zy,Zx) matrix out of z
-    x2d = x.reshape(ny,nx) # makes a (Zy,Zx) matrix out of z
-    y2d = y.reshape(ny,nx) # makes a (Zy,Zx) matrix out of z
-#    print(x2d.shape,nx,ny)
     minx = np.min(x)
     maxx = np.max(x)
     miny = np.min(y)
@@ -87,7 +82,6 @@ def getplot(obj):
     zmap = z2d.copy() # copy array
     zmap[zmap>vmax] = vmax # maximum value
     if args.center=="True": zmap[zmap<vmin] = vmin # clip both tails, not just the top
-#    print(zmap.shape) ; exit()
     cplot = plt.imshow(zmap.T, aspect='auto', origin='lower',
             cmap = plt.get_cmap(obj.get_combobox("cmap")),
             vmin = vmin, vmax = vmax,
@@ -151,8 +145,6 @@ args = parser.parse_args() # get the arguments
 m = np.genfromtxt(args.input).transpose()
 
 # now create the interface
-import os
-import sys
 path = os.path.dirname(os.path.realpath(__file__)) # current path
 path += "/../pysrc"
 sys.path.append(path) # add library

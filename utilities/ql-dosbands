@@ -1,10 +1,7 @@
 #!/usr/bin/env python3
 
-import pylab as py
 import matplotlib.pyplot as plt
-import sys
 import numpy as np
-import matplotlib
 import os, sys
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import plotstyle
@@ -15,8 +12,6 @@ plotstyle.apply()
 import argparse
 parser = argparse.ArgumentParser()
 parser.add_argument("--input",default="2D.OUT",help='Input file')
-#parser.add_argument("--xlabel",default="x",help='x label')
-parser.add_argument("--ylabel",default="y",help='E/t')
 parser.add_argument("--zlabel",default="z",help='A')
 parser.add_argument("--title",default="Colormap",help='Window title')
 args = parser.parse_args() # get the arguments
@@ -25,11 +20,9 @@ m = np.genfromtxt(args.input).transpose()
 
 def getplot(obj):
     fig = plt.figure(obj.figure.number)
-    #fig.subplots_adjust(0.2,0.2)
     
     fig.set_facecolor(plotstyle.BACKGROUND)
     
-    x = m[0]
     y = m[1]
     z = m[2]
     
@@ -43,14 +36,11 @@ def getplot(obj):
     nx = int(nx)
     ny = int(ny)
     
-    #nx = 20
-    #ny = len(z)//nx
     
     
     
     print("Detected",nx,ny,"grid")
     
-    Z = np.abs(z).reshape(nx,ny) # makes a (Zy,Zx) matrix out of z
     Z = z.reshape(nx,ny) # makes a (Zy,Zx) matrix out of z
     T = Z.T              # transposes the matrix (Zx,Zy)
 
@@ -61,10 +51,7 @@ def getplot(obj):
     # now plot the data
     
     vmax = np.percentile(z_inter,100*obj.get_slider("Saturation"))
-#    vmax = np.percentile(z_inter,0.95)
     vmin= 0
-    #py.subplot(1,2,1)
-    #py.contour(x,y,z_inter,300,cmap = py.get_cmap("hot"))
     minx = np.min(m[0])
     maxx = np.max(m[0])
     miny = np.min(m[1])
@@ -77,8 +64,6 @@ def getplot(obj):
     cb = fig.colorbar(cplot,ticks=[vmin,vmax])
     cb.ax.set_yticklabels(["Min",'Max'])
     cb.set_label(args.zlabel)
-    #py.xticks([])
-    #py.yticks([])
     
     # add the lines in the bandstructure
     ll = open("BANDLINES.OUT","r").readlines()
@@ -97,8 +82,6 @@ def getplot(obj):
 
 
 # now create the interface
-import os
-import sys
 path = os.path.dirname(os.path.realpath(__file__)) # current path
 path += "/../pysrc"
 sys.path.append(path) # add library

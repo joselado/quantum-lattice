@@ -3,18 +3,12 @@ import numpy as np
 import matplotlib.pyplot as plt
 from matplotlib.path import Path
 from matplotlib.widgets import LassoSelector
-import sys
 
-import matplotlib
 import os, sys
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import plotstyle
 plotstyle.apply()
 
-write = False # if have to write in a file
-remove = False # if have to write in the file to remove
-write = True
-remove = True
 
 m = np.atleast_2d(np.genfromtxt("POSITIONS.OUT")).transpose()
 x = m[0]
@@ -35,10 +29,7 @@ isred = [False for ix in x] # if selected
 plt.ion()
 
 def write_selection():
-        if not write: return
-        # this is just a workaround, I should do it better in the future
-        if remove: namefile = "REMOVE_ATOMS.INFO"
-        else: namefile = "SELECTED_ATOMS.INFO"
+        namefile = "REMOVE_ATOMS.INFO"
         fo = open(namefile,"w")
         for (w,i) in zip(isred,range(len(x))):
           if w: fo.write(str(i)+"\n")
@@ -75,7 +66,7 @@ def lasso_select(verts):
 
 fig, ax = plt.subplots()
 fig.set_facecolor(plotstyle.BACKGROUND) # white
-col = ax.scatter(x, y,sorig, corig, picker=True)
+ax.scatter(x, y,sorig, corig, picker=True)
 plt.axis("equal")
 fig.canvas.mpl_connect('pick_event', pick_sites)
 lasso = LassoSelector(ax,lasso_select) # click-drag around an area to

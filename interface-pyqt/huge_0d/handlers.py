@@ -116,16 +116,6 @@ def show_ldos(qtwrap):
   execute_script("ql-several-ldos ")
 
 
-def show_full_spectrum():
-  h = load_hamiltonian() # get the hmiltonian
-  nmax = 10000
-  if h.intra.shape[0]<nmax:
-    h.get_bands()
-    execute_script("ql-bands --dim 0")
-  else:
-    print("Too large Hamiltonian ",nmax)
-
-
 def show_dos(qtwrap):
   get = qtwrap.get
   h = load_hamiltonian() # get the hmiltonian
@@ -229,7 +219,6 @@ def calculate_path_dos(qtwrap):
   r1 = gtmp.r[i1]
   dr = r1 - r0 # vector between both points
   dy = np.abs(get("width_path")) # width accepted
-  dx = np.sqrt(dr.dot(dr))+0.1
   print("Initial ROTATED position",r0)
   print("Final ROTATED position",r1)
   # and every coordinate
@@ -298,14 +287,6 @@ def show_eigenvalues(qtwrap):
     ne = int(get("num_eigenvalues")) # number of eigenvalues
     h.get_bands(num_bands=ne) # get the bandstructure
   execute_script("ql-bands --dim 0")
-
-
-def clear_removal():
-  remove_files("SELECTED.INFO") # remove the file
-
-
-def select_atoms():
-  execute_script("ql-fast-pick write remove  ") # remove the file
 
 
 def select_atoms_dos():

@@ -48,9 +48,7 @@ PYQULA_MODULES = {
     if inspect.ismodule(obj) and getattr(obj, "__name__", "").startswith("pyqula")
 }
 
-# quasiperiodic/ and qtwrap/ are pre-existing unwired legacy (PyQt5, stale
-# imports, not in the shell's MODES list) - see CLAUDE.md.
-SKIP_DIRS = {"quasiperiodic", "qtwrap", "__pycache__"}
+SKIP_DIRS = {"__pycache__"}
 
 
 def _source_files():

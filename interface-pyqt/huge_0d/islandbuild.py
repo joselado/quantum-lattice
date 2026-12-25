@@ -31,12 +31,10 @@ def get_geometry0d(qtwrap):
   gbulk = LATTICES_0D[lattice_name]()  # build a 2d unit cell
   # now scuplt the geometry
   nf = 1+get("island_size")   # get the desired size, in float
-  if getbox("geometry_mode") == "Recipe": # the only mode the page offers
-    nedges = int(get("nedges")) # number of edges
-    angle = get("rotation")*2.*np.pi/360 # angle to rotate
-    g = islands.get_geometry(geo=gbulk,n=nf,nedges=nedges,
-                               rot=angle,clean=False)
-  else: raise ValueError("Unknown geometry mode: %r" % getbox("geometry_mode"))
+  nedges = int(get("nedges")) # number of edges
+  angle = get("rotation")*2.*np.pi/360 # angle to rotate
+  g = islands.get_geometry(geo=gbulk,n=nf,nedges=nedges,
+                             rot=angle,clean=False)
   # clean the island
   g.center() # center the geometry
   print("Total number of atoms =",len(g.r))

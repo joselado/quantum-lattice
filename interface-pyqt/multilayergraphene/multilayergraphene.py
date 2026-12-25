@@ -1,7 +1,5 @@
 #!/usr/bin/env python3
 
-from __future__ import print_function
-
 import sys
 import os
 
@@ -104,7 +102,6 @@ def initialize():
   if hamiltoniantype.wants_nambu(qtwrap):
       h.setup_nambu_spinor() # establish the BdG structure even if swave is left at zero
       if abs(get("swave"))>0.0:  h.add_swave(get("swave"))
-#  h.add_peierls(get("peierls")) # shift fermi energy
 
   return h
 

@@ -1,9 +1,7 @@
 #!/usr/bin/env python3
 
-from __future__ import print_function
 import numpy as np
 import matplotlib.pyplot as plt
-import sys
 
 
 
@@ -18,7 +16,6 @@ args = parser.parse_args() # get the arguments
 
 
 
-import matplotlib
 import os, sys
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import plotstyle
@@ -34,14 +31,12 @@ sorig = sorig*float(args.size)
 plt.ion()
 
 fig, ax = plt.subplots()
-currentfig = plt.gcf()
-currentfig.canvas.setWindowTitle('Structure')
 plt.title("Number of atoms "+str(len(x)))
 fig.set_facecolor(plotstyle.BACKGROUND) # white
 if args.color=="True":
-  col = ax.scatter(x, y,sorig, c=z, cmap="rainbow")
+  ax.scatter(x, y,sorig, c=z, cmap="rainbow")
 else:
-  col = ax.scatter(x, y,sorig, c=plotstyle.PRIMARY, picker=True)
+  ax.scatter(x, y,sorig, c=plotstyle.PRIMARY, picker=True)
 plt.axis("equal")
 
 

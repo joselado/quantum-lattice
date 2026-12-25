@@ -69,10 +69,8 @@ maintenance doc, not a one-time snapshot.
 ## Per-mode organization map
 
 All seventeen modern modes (everything under `interface-pyqt/` except
-`quasiperiodic/`, unwired/pre-existing and not part of this architecture —
-see `CLAUDE.md` — and `huge_0d/`, the one three-*module* exception, also
-covered in `CLAUDE.md`) follow the shared conventions described throughout
-this file and `CLAUDE.md`, but differ in *which* of those conventions they
+`huge_0d/`, the one three-*module* exception, covered in `CLAUDE.md`)
+follow the shared conventions described throughout this file and `CLAUDE.md`, but differ in *which* of those conventions they
 actually use. This section is a reference map of that variation, so
 checking a mode's wiring before changing it doesn't mean re-reading all
 seventeen `<mode>.py` files from scratch. It reflects the codebase as of the
@@ -292,11 +290,9 @@ modes call into):
   the "Terms in the Hamiltonian" page, renaming both to "Single particle"
   and "Many-body interactions", and wraps that inner tab widget in a
   container with a `SwitchButton` pinned to the bottom - visible
-  regardless of which sub-tab is open. That switch **replaces** (and
-  reuses the object name of) `interface.ui`'s Designer-authored `do_scf`
-  `CheckBox`, deleting it at runtime (`_retire_old_checkbox()`) - a mode
-  retrofitting SCF no longer needs a `do_scf` widget in its `interface.ui`
-  at all, `scfterms.build()` builds one unconditionally. The switch starts
+  regardless of which sub-tab is open. That switch is the
+  `do_scf` widget: `scfterms.build()` always builds it, and no
+  `interface.ui` defines one. The switch starts
   off, is turned on automatically the instant one of the six interaction
   fields leaves zero (never auto-off, so a manual "off" sticks), and
   whether the last solution still belongs to the page is decided by
@@ -417,9 +413,8 @@ modes call into):
   Hamiltonian term" below.
 - **Formula-image sizing is a fixed `scale=` multiplier, not a per-image
   fit-to-box** — `qtwrap.set_image()`/`set_logo()` take a `scale` kwarg
-  (multiplies the PNG's *native* pixel size by a constant) as an
-  alternative to `width=`/`height=` (independently fits each image into
-  the same WxH box, keeping aspect ratio). All four formula-image call
+  (multiplies the PNG's *native* pixel size by a constant) instead of
+  fitting each image into the same WxH box. All four formula-image call
   sites (`common.py:set_formulas()` for single-particle/mean-field terms,
   `common.py:set_calculation_formulas()` for calculation buttons,
   `hybridparts.py:_add_formula_column()`) use `scale=`, via the
@@ -437,10 +432,8 @@ modes call into):
   stacking (e.g. an exponential term) than the other - fitting both into
   the same box then shrinks the taller one's glyphs more, so it reads as a
   smaller font despite being rendered at the same size. `scale` sidesteps
-  this by preserving every image's native proportions; only `width=`/
-  `height=` normalizes size at all (right for a single self-contained
-  image with no sibling to stay visually consistent with, e.g. the Home
-  page banner logo, which does not go through `set_formulas()`/
+  this by preserving every image's native proportions. (The Home page
+  banner logo does not go through `set_formulas()`/
   `set_calculation_formulas()` at all - it's loaded directly by
   `bin/versions/quantum-lattice-pyqt`). When adding a new term-formula PNG,
   render it at the same fontsize/dpi as its family (do not eyeball a
@@ -977,9 +970,7 @@ script. There used to be a standalone `ql-latticegas-correlator` script
 (and `show_correlator`/"Show correlator" button) for the final
 snapshot's neighbor-shell correlator alone, following the existing plain
 `plotstyle.apply()` + `np.genfromtxt` + `plt.show()` convention (e.g.
-`ql-dos-path`) rather than the older, unwired `ql-plot1d`/`ql-multiplot1d`
-(which don't call `plotstyle.apply()`, so they wouldn't pick up the
-shell's theme) - both were removed once `show_correlator_relaxation`
+`ql-dos-path`) - both were removed once `show_correlator_relaxation`
 (below) made a single-snapshot correlator view redundant, and
 `CORRELATOR.OUT` is no longer written at all.
 
@@ -1357,7 +1348,7 @@ plan this was built from).
   as that thread is concerned, so the GUI stays responsive exactly as it
   already does for any other handler; **no new `Runner`/thread class was
   needed**. Tracks the live `Popen` as module-level
-  `qtwrap.current_child_process` (page-agnostic, like `is_busy()`/
+  `qtwrap.current_child_process` (page-agnostic, like `try_acquire_busy()`/
   `_busy_lock` - only one calculation ever runs at a time regardless of
   which page started it) so `qtwrap.cancel_current_calculation()` (called
   from the shell's global "Cancel calculation" button, next to the
@@ -1470,7 +1461,7 @@ stderr from `set_logo()`; that's expected, not a wiring bug.
 
 ### The SCF `scf_solver`/`scf_maxite` fields and `use_jax`
 
-`scf_solver` (Convergence sub-tab, right after `smearing_scf`) lists
+`scf_solver` (Convergence sub-tab, right after `smearing_scf`, or `scf_error` on `2d`, whose solve takes no smearing) lists
 `linear_mixing`/`error_gradient`/`krylov` (in that order - index 0 is the
 combobox default) and, together with `scf_maxite` (a plain `LineEdit`
 right after it, default `"100"`), is read by
@@ -1624,8 +1615,7 @@ top of the script, expressed as fractions of the nearest-neighbor distance
 (`_pv3d.nearest_neighbor_distance()`) rather than as absolute lengths, so
 they stay correct on a lattice of any scale — the old hardcoded
 `radius=0.1` bond was invisible on a moiré supercell and chunky on a
-unit-spaced chain. `--sitesize`/`--bondsize`/`--arrowsize` multiply them,
-matching the argument names its sibling `ql-magnetism` already uses. **A
+unit-spaced chain. `--sitesize`/`--bondsize`/`--arrowsize` multiply them. **A
 new 3D script whose point is an overlay (arrows, a picked site, a
 wavefunction) should size the structure the same way** — relative to the
 nearest-neighbor distance, thin enough that the overlay wins — rather than
@@ -1695,8 +1685,7 @@ things the rest of the toolkit depends on:
 - **The two tab widgets keep the names `tabWidget_2` (terms) and
   `tabWidget_3` (calculations)**, Designer's auto-generated names, because
   `scfterms.py` looks them up by exactly those names (see "The QTabWidget
-  naming trap"). Readable aliases `terms_tabs`/`calc_tabs` are set
-  alongside. Do not "clean up" those two names.
+  naming trap"). Do not "clean up" those two names.
 
 Field and button object names are the contract with `<mode>.py`
 (`qtwrap.get()`/`getbox()`, the `signals` dict); **label** names are not —

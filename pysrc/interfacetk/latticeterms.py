@@ -157,12 +157,12 @@ def _kanemele_lattice(lattice_name):
 
 
 RESTRICTED_TERMS = [
-    {"kind": "widget", "names": ["haldane"], "rule": _haldane_lattice},
-    {"kind": "widget", "names": ["antihaldane"], "rule": _antihaldane_lattice},
-    {"kind": "widget", "names": ["kanemele"], "rule": _kanemele_lattice},
-    {"kind": "widget", "names": ["antikanemele"], "rule": _antihaldane_lattice},
-    {"kind": "widget", "names": ["mAB"], "rule": is_sublattice_family},
-    {"kind": "widget", "names": ["mAF"], "rule": is_sublattice_family},
+    {"names": ["haldane"], "rule": _haldane_lattice},
+    {"names": ["antihaldane"], "rule": _antihaldane_lattice},
+    {"names": ["kanemele"], "rule": _kanemele_lattice},
+    {"names": ["antikanemele"], "rule": _antihaldane_lattice},
+    {"names": ["mAB"], "rule": is_sublattice_family},
+    {"names": ["mAF"], "rule": is_sublattice_family},
 ]
 
 
@@ -215,7 +215,6 @@ def positions_across(g, dimensionality):
     and z for a 2d one; None for the other dimensionalities."""
     axis = {1: 1, 2: 2}.get(dimensionality)
     if axis is None: return None
-    import numpy as np
     return len(np.unique(np.round(np.array(g.r)[:, axis], 6)))
 
 
@@ -437,7 +436,7 @@ def term_shown(name, lattice_name, hamiltonian_type=hamiltoniantype.DEFAULT_TYPE
     ok = hamiltoniantype.term_allowed(hamiltonian_type, name)
     if lattice_name is None: return ok
     for entry in RESTRICTED_TERMS:
-        if entry["kind"] == "widget" and name in entry["names"]:
+        if name in entry["names"]:
             ok = ok and entry["rule"](lattice_name)
     return ok
 
@@ -458,7 +457,7 @@ def apply_term_restrictions(form, lattice_name, hamiltonian_type=hamiltoniantype
     if config.get("restrict_widgets", True):
         names = set(hamiltoniantype.SPIN_TERMS + hamiltoniantype.PAIRING_TERMS)
         for entry in RESTRICTED_TERMS:
-            if entry["kind"] == "widget": names.update(entry["names"])
+            names.update(entry["names"])
         for name in names:
             _apply_widget_restriction(form, [name],
                                       term_shown(name, lattice_name, hamiltonian_type))

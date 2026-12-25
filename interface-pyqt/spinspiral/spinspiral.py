@@ -1,7 +1,5 @@
 #!/usr/bin/env python3
 
-from __future__ import print_function
-
 import sys
 import os
 from fractions import Fraction
@@ -22,7 +20,6 @@ from pyqula import algebra # dense/sparse-agnostic matrix helpers
 
 common.initialize(qtwrap) # do several common initializations
 
-qtwrap.set_combobox("bands_color",common.OPERATOR_LIST)
 qtwrap.set_combobox("dos_operator",common.OPERATOR_LIST)
 
 pickup_hamiltonian = lambda: common.pickup_hamiltonian(qtwrap,initialize)

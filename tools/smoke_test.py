@@ -170,7 +170,7 @@ def check_launches(mode):
     script = os.path.join(moddir, mode + ".py")
     if not os.path.exists(script):
         return [f"{mode}: {script} not found"]
-    return _check_stays_alive([sys.executable, script, QLROOT], moddir, ALIVE_TIMEOUT, mode)
+    return _check_stays_alive([sys.executable, script], moddir, ALIVE_TIMEOUT, mode)
 
 
 def check_shell():

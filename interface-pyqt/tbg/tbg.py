@@ -183,9 +183,6 @@ def initialize():
   h.add_crystal_field(qtwrap.get("crystalfield")) 
   if abs(get("inplaneb"))>0.0:
       h.add_inplane_bfield(b=get("inplaneb"),phi=get("inplaneb_phi"))
-#  mu,ml = get("mAB_upper"),get("mAB_lower") # get the masses
-#  h.add_sublattice_imbalance(lambda r: mu*(r[2]>0.))  # upper mass
-#  h.add_sublattice_imbalance(lambda r: ml*(r[2]<0.))  # lower mass
   efield = get("interlayer_bias")
   h.add_onsite(lambda r: r[2]*efield)
   h.shift_fermi(get("fermi")) # shift fermi energy
@@ -234,7 +231,6 @@ def show_structure():
 
 def show_ldos():
   h = pickup_hamiltonian()  # get the hamiltonian
-#  if h.intra.shape[0]<2000: h.turn_dense()
   e = get("energy_ldos_single")
   delta = get("delta_ldos_single")
   nk = get("nk_ldos_single")

@@ -1,12 +1,8 @@
 #!/usr/bin/env python3
 
-from __future__ import print_function
 import numpy as np
 import matplotlib.pyplot as plt
-import sys
-import os
 
-import matplotlib
 import os, sys
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import plotstyle
@@ -18,23 +14,14 @@ sys.path.append(path) # add library
 from interfacetk import plotpyqt
 
 ###########################################
-import matplotlib.pyplot as plt
-from matplotlib.widgets import Slider, Button, RadioButtons
 
 
 
 
 def plot(main):
   fig = plt.gcf()
-  plt.gcf().canvas.setWindowTitle('Local DOS')
   ax = fig.add_subplot(111) # axis for the LDOS
   plt.subplots_adjust(left=0.1, bottom=0.25)
-  t = np.arange(0.0, 1.0, 0.001)
-  a0 = 5
-  f0 = 3
-  plt.axis([0, 1, -10, 10])
-  axcolor = 'lightgoldenrodyellow'
-  smax = 100
   ####################################################
   m = np.genfromtxt(sys.argv[1],ndmin=2).transpose() # read file
   x = m[0] # x position

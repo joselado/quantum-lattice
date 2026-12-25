@@ -1,7 +1,5 @@
 #!/usr/bin/env python3
 
-from __future__ import print_function
-
 import sys
 import os
 
@@ -87,12 +85,9 @@ def initialize():
     latticeterms.add_lattice_term(h,"kanemele",get("kanemele"),getbox("lattice")) # intrinsic SOC
   latticeterms.add_staggered_term(h,"mAB",get("mAB"),getbox("lattice"))  # sublattice imbalance
   h.shift_fermi(get("fermi")) # shift fermi energy
-  latticeterms.add_lattice_term(h,"haldane",get("haldane"),getbox("lattice")) # intrinsic SOC
-  latticeterms.add_lattice_term(h,"antihaldane",get("antihaldane"),getbox("lattice"))
   if hamiltoniantype.wants_nambu(qtwrap):
     h.setup_nambu_spinor() # establish the BdG structure even if swave is left at zero
     if check("swave"):  h.add_swave(get("swave"))
-#  h.add_peierls(get("peierls")) # shift fermi energy
   h.turn_dense()
   return h
 

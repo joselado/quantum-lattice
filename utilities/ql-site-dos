@@ -54,7 +54,6 @@ colors = [plotstyle.PRIMARY if abs(iz)<1e-5 else plotstyle.SECONDARY for iz in z
 selected = np.zeros(len(x),dtype=bool) # sites currently in the DOS group
 
 fig,(ax_geom,ax_dos) = plt.subplots(1,2,figsize=(11,5))
-fig.canvas.setWindowTitle("Site DOS")
 fig.set_facecolor(plotstyle.BACKGROUND)
 
 ax_geom.set_facecolor(plotstyle.BACKGROUND)

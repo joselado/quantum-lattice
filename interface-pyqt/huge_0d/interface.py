@@ -40,11 +40,6 @@ class Ui_MainWindow(object):
         self.gridLayout_19.setObjectName(u"gridLayout_19")
         self.gridLayout_3 = QGridLayout()
         self.gridLayout_3.setObjectName(u"gridLayout_3")
-        self.label_fermi = BodyLabel(self.tab_3)
-        self.label_fermi.setObjectName(u"label_fermi")
-
-        self.gridLayout_3.addWidget(self.label_fermi, 1, 0, 1, 1)
-
         self.label_mAB = BodyLabel(self.tab_3)
         self.label_mAB.setObjectName(u"label_mAB")
 
@@ -59,11 +54,6 @@ class Ui_MainWindow(object):
         self.peierls.setObjectName(u"peierls")
 
         self.gridLayout_3.addWidget(self.peierls, 2, 1, 1, 1)
-
-        self.fermi = LineEdit(self.tab_3)
-        self.fermi.setObjectName(u"fermi")
-
-        self.gridLayout_3.addWidget(self.fermi, 1, 1, 1, 1)
 
         self.label_10 = BodyLabel(self.tab_3)
         self.label_10.setObjectName(u"label_10")
@@ -151,22 +141,6 @@ class Ui_MainWindow(object):
         self.groupBox.setObjectName(u"groupBox")
         self.gridLayout_24 = QGridLayout(self.groupBox)
         self.gridLayout_24.setObjectName(u"gridLayout_24")
-        self.gridLayout_4 = QGridLayout()
-        self.gridLayout_4.setObjectName(u"gridLayout_4")
-        self.geometry_mode = ComboBox(self.groupBox)
-        self.geometry_mode.addItem("")
-        self.geometry_mode.setObjectName(u"geometry_mode")
-
-        self.gridLayout_4.addWidget(self.geometry_mode, 0, 1, 1, 1)
-
-        self.label_11 = BodyLabel(self.groupBox)
-        self.label_11.setObjectName(u"label_11")
-
-        self.gridLayout_4.addWidget(self.label_11, 0, 0, 1, 1)
-
-
-        self.gridLayout_24.addLayout(self.gridLayout_4, 0, 0, 1, 1)
-
         self.tabWidget = QTabWidget(self.groupBox)
         self.tabWidget.setObjectName(u"tabWidget")
         self.tab = QWidget()
@@ -190,12 +164,6 @@ class Ui_MainWindow(object):
 
         self.gridLayout.addWidget(self.label_2, 1, 0, 1, 1)
 
-        self.label_5 = BodyLabel(self.tab)
-        self.label_5.setObjectName(u"label_5")
-        self.label_5.setEnabled(False)
-
-        self.gridLayout.addWidget(self.label_5, 4, 0, 1, 1)
-
         self.label_3 = BodyLabel(self.tab)
         self.label_3.setObjectName(u"label_3")
 
@@ -205,12 +173,6 @@ class Ui_MainWindow(object):
         self.rotation.setObjectName(u"rotation")
 
         self.gridLayout.addWidget(self.rotation, 1, 1, 1, 1)
-
-        self.target_diameter = CheckBox(self.tab)
-        self.target_diameter.setObjectName(u"target_diameter")
-        self.target_diameter.setEnabled(False)
-
-        self.gridLayout.addWidget(self.target_diameter, 4, 1, 1, 1)
 
         self.clean_island = CheckBox(self.tab)
         self.clean_island.setObjectName(u"clean_island")
@@ -226,18 +188,6 @@ class Ui_MainWindow(object):
         self.label_4.setObjectName(u"label_4")
 
         self.gridLayout.addWidget(self.label_4, 3, 0, 1, 1)
-
-        self.label_6 = BodyLabel(self.tab)
-        self.label_6.setObjectName(u"label_6")
-        self.label_6.setEnabled(False)
-
-        self.gridLayout.addWidget(self.label_6, 5, 0, 1, 1)
-
-        self.desired_dameter = LineEdit(self.tab)
-        self.desired_dameter.setObjectName(u"desired_dameter")
-        self.desired_dameter.setEnabled(False)
-
-        self.gridLayout.addWidget(self.desired_dameter, 5, 1, 1, 1)
 
         self.island_size = LineEdit(self.tab)
         self.island_size.setObjectName(u"island_size")
@@ -718,7 +668,6 @@ class Ui_MainWindow(object):
 
     def retranslateUi(self, MainWindow):
         MainWindow.setWindowTitle(QCoreApplication.translate("MainWindow", u"Huge islands", None))
-        self.label_fermi.setText(QCoreApplication.translate("MainWindow", u"Fermi energy", None))
         self.label_mAB.setText(QCoreApplication.translate("MainWindow", u"Sublattice imbalance", None))
 #if QT_CONFIG(tooltip)
         self.mAB.setToolTip(QCoreApplication.translate("MainWindow", u"Sublattice imbalance in a bipartite lattice", None))
@@ -728,10 +677,6 @@ class Ui_MainWindow(object):
         self.peierls.setToolTip(QCoreApplication.translate("MainWindow", u"Orbital magnetic field, creates Landau levels", None))
 #endif // QT_CONFIG(tooltip)
         self.peierls.setText(QCoreApplication.translate("MainWindow", u"0.0", None))
-#if QT_CONFIG(tooltip)
-        self.fermi.setToolTip(QCoreApplication.translate("MainWindow", u"Global shift of the onsite energies", None))
-#endif // QT_CONFIG(tooltip)
-        self.fermi.setText(QCoreApplication.translate("MainWindow", u"0.0", None))
         self.label_10.setText(QCoreApplication.translate("MainWindow", u"Magnetic field", None))
         self.label_haldane.setText(QCoreApplication.translate("MainWindow", u"Haldane", None))
 #if QT_CONFIG(tooltip)
@@ -768,9 +713,6 @@ class Ui_MainWindow(object):
         self.load_results.setText(QCoreApplication.translate("MainWindow", u"Load results", None))
         self.groupBox_3.setTitle("")
         self.groupBox.setTitle("")
-        self.geometry_mode.setItemText(0, QCoreApplication.translate("MainWindow", u"Recipe", None))
-
-        self.label_11.setText(QCoreApplication.translate("MainWindow", u"Geometry generation mode", None))
         self.lattice.setItemText(0, QCoreApplication.translate("MainWindow", u"Honeycomb", None))
         self.lattice.setItemText(1, QCoreApplication.translate("MainWindow", u"Square", None))
         self.lattice.setItemText(2, QCoreApplication.translate("MainWindow", u"Triangular", None))
@@ -778,18 +720,14 @@ class Ui_MainWindow(object):
         self.lattice.setItemText(4, QCoreApplication.translate("MainWindow", u"Kagome", None))
 
         self.label_2.setText(QCoreApplication.translate("MainWindow", u"Rotation", None))
-        self.label_5.setText(QCoreApplication.translate("MainWindow", u"Target diameter", None))
         self.label_3.setText(QCoreApplication.translate("MainWindow", u"Size", None))
 #if QT_CONFIG(tooltip)
         self.rotation.setToolTip(QCoreApplication.translate("MainWindow", u"Global rotation of the unit cell used to build the island", None))
 #endif // QT_CONFIG(tooltip)
         self.rotation.setText(QCoreApplication.translate("MainWindow", u"30", None))
-        self.target_diameter.setText("")
         self.clean_island.setText("")
         self.label.setText(QCoreApplication.translate("MainWindow", u"Lattice", None))
         self.label_4.setText(QCoreApplication.translate("MainWindow", u"Remove single bonded", None))
-        self.label_6.setText(QCoreApplication.translate("MainWindow", u"Desired diameter", None))
-        self.desired_dameter.setText(QCoreApplication.translate("MainWindow", u"40", None))
 #if QT_CONFIG(tooltip)
         self.island_size.setToolTip(QCoreApplication.translate("MainWindow", u"Size of the supercell used to build the island, controls the overal size of hte island", None))
 #endif // QT_CONFIG(tooltip)

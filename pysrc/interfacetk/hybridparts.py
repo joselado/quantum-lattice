@@ -29,7 +29,6 @@ helpers below only deal in plain values, so a mode's initialize() stays
 free to define its own axis (2/z for hybridfilm, 1/y for hybridribbon)
 and its own set of Hamiltonian terms.
 """
-import numpy as np
 from PySide6.QtWidgets import QWidget, QGridLayout
 from qfluentwidgets import BodyLabel, LineEdit
 from .termtooltips import TERM_TOOLTIPS

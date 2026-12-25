@@ -48,7 +48,6 @@ def get_geometry(accessor=qtwrap,modify=True):
   lattices = {
     "Chain": geometry.chain,
     "Bichain": geometry.bichain,
-    "Honeycomb": geometry.honeycomb_lattice,
     "Square": geometry.square_lattice,
     "Kagome": geometry.kagome_lattice,
     "Lieb": geometry.lieb_lattice,

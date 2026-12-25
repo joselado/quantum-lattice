@@ -1,7 +1,5 @@
 #!/usr/bin/env python3
 
-from __future__ import print_function
-
 import sys
 import os
 
@@ -19,8 +17,6 @@ window = qtwrap.new_page(os.path.dirname(os.path.realpath(__file__))) # this mod
 
 from interfacetk.qlinterface import * # import all the libraries needed
 from interfacetk import common # common routines for all the geometries
-
-#common.initialize(qtwrap) # do several common initializations
 
 from interfacetk import interfacetk
 modify_geometry = lambda x: interfacetk.modify_geometry(x,qtwrap)
