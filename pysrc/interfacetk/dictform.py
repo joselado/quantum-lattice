@@ -15,7 +15,7 @@ inputs for a subprocess-based calculation is just "call save_interface()
 to a file" (see qtwrap.run_calculation_subprocess()), not a bespoke
 per-handler field list to keep in sync by hand.
 """
-from .qtwrap import string2array
+from .qtwrap import string2array, string2value
 import numpy as np
 
 
@@ -50,8 +50,8 @@ class DictForm:
         # mirrors qtwrap.get()'s own contract exactly: never raises to the
         # caller, always falls back to `default` on anything unparseable -
         # including a malformed position-dependent expression (haldane/
-        # peierls/mAF/crystalfield/strain can hold "r: <expr>" instead of a
-        # plain number) that fails its own sanity test-call below. Without
+        # kanemele/mAB/mAF/fermi can hold an expression in r instead of a
+        # plain number) that fails string2value()'s test-call. Without
         # this, such a field would silently work for every in-process
         # handler (which already tolerates it this way) but blow up here -
         # the one path currently routed through DictForm - with an
@@ -59,14 +59,7 @@ class DictForm:
         v = self._raw(name,default)
         try:
             if string: return str(v)
-            try:
-                return float(v)
-            except (TypeError,ValueError):
-                out = str(v).replace("\n","")
-                if "import os" in out: raise ValueError("suspicious field value: %r"%out)
-                a = eval("lambda r: "+out)
-                a([0.,0.,0.]) # sanity-check, same test-call qtwrap.get() makes
-                return a
+            return string2value(v)
         except Exception:
             return default
 

@@ -61,7 +61,7 @@ def format_value(qtwrap, name):
     parses as one, otherwise the raw text embedded verbatim as a lambda
     body - mirroring qtwrap.get()'s own fallback
     (eval("lambda r: "+text)) for the handful of fields (e.g.
-    crystalfield, strain profiles) that can hold a position-dependent
+    mAB, fermi, strain profiles) that can hold a position-dependent
     expression instead of a plain number."""
     text = getattr(qtwrap.form, name).text().strip()
     try:

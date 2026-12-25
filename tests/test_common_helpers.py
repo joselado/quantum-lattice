@@ -279,3 +279,40 @@ def test_scf_held_by_the_charge_keeps_the_iteration_advice():
     common.warn_if_scf_unconverged(SCF(), Form(scf_maxite="100"))
     title, content = open(qtwrap.WARNINGS_FILE).read().strip().split("\t")
     assert "Raise Max iterations" in content
+
+
+@pytest.mark.parametrize("text", ["0.3", "cos(r[0])", "np.cos(r[0])", "0.2*r[0]"])
+def test_dictform_reads_a_field_like_the_page(text):
+    from _handler_harness import activate, import_mode, set_field
+    m = import_mode("1d")
+    activate(m)
+    set_field(m, "mAB", text)
+    page, child = qtwrap.get("mAB"), Form(mAB=text).get("mAB")
+    r = [0.7, 0., 0.]
+    assert callable(page) == callable(child) == (text != "0.3")
+    if callable(page): assert page(r) == child(r) != 0.0
+    else: assert page == child == 0.3
+
+
+@pytest.mark.parametrize("text", ["nonsense(", "import os", "unknown(r[0])"])
+def test_dictform_falls_back_on_a_bad_field(text):
+    assert Form(mAB=text).get("mAB") == 0.0
+
+
+def test_formula_reaches_the_1d_mean_field(monkeypatch):
+    # the 1d Solve SCF runs in a child process, whose accessor had a parser
+    # without the numpy names: cos(r[0]) became 0.0 there, with no warning
+    from _handler_harness import activate, import_mode, run_button, set_combo, set_field
+    from pyqula import hamiltonians
+    m = import_mode("1d")
+    activate(m)
+    set_combo(m, "lattice", "Honeycomb zigzag")
+    for name, value in [("ribbon_width", "2"), ("nsuper", "1"), ("nk_scf", "4"),
+                        ("U", "0.0"), ("mAB", "cos(r[0])")]:
+        set_field(m, name, value)
+    bare = m.initialize()
+    run_button(m, "solve_scf")
+    solved = hamiltonians.load("hamiltonian.pkl")
+    onsite = [np.real(np.diag(np.array(h.get_multicell().get_dict()[(0, 0, 0)]))) for h in (bare, solved)]
+    assert np.ptp(onsite[0]) > 0.5
+    assert np.allclose(onsite[0] - onsite[0][0], onsite[1] - onsite[1][0], atol=1e-3)

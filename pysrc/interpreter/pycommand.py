@@ -122,13 +122,14 @@ def install_editable(python=None):
 
 
 def get_qh_command():
-    """Return the absolute, PATH-independent command to launch Quantum Lattice.
+    """Return the absolute, PATH-independent command to launch Quantum Lattice,
+    as a list with the program and its arguments.
     Desktop launchers (e.g. a .desktop Exec= line) usually run with a minimal
     PATH, so prefer the pip-installed console script if it can be found, and
     fall back to invoking bin/quantum-lattice directly with this interpreter."""
     installed = shutil.which("quantum-lattice")
-    if installed is not None: return installed
-    return get_python()+" "+os.path.join(get_qh_path(),"bin","quantum-lattice")
+    if installed is not None: return [installed]
+    return [get_python(),os.path.join(get_qh_path(),"bin","quantum-lattice")]
 
 
 def create_icon():
@@ -143,7 +144,7 @@ def create_icon():
         ls += "Version=1\n"
         ls += "Type=Application\n"
         ls += "Terminal=false\n"
-        ls += "Exec="+get_qh_command()+"\n"
+        ls += "Exec="+" ".join(get_qh_command())+"\n"
         ls += "Name=Quantum-Lattice\n"
         ls += "Comment=Quantum-Lattice\n"
         ls += "Icon="+os.path.join(qhroot,"screenshots","icon.png")
@@ -156,9 +157,10 @@ def create_icon():
         except OSError as e: print("Could not install the launcher menu entry:",e)
         os.chmod(name,0o755)
     elif system=="Windows":
-        installed = shutil.which("quantum-lattice")
-        target = installed if installed is not None else get_qh_command()
-        bat = "@echo off\r\n\""+target+"\"\r\n"
+        # each part in its own quotes: one pair around the interpreter and
+        # the script together would name a single program that does not exist
+        command = " ".join('"'+part+'"' for part in get_qh_command())
+        bat = "@echo off\r\n"+command+"\r\n"
         name = os.path.join(qhroot,"quantum-lattice.bat")
         open(name,"w").write(bat)
         print("Created",name,"- pin it to the Start menu/taskbar to launch Quantum Lattice")
@@ -168,8 +170,4 @@ def create_icon():
 
 def run_qh():
     """Run Quantum Lattice"""
-    installed = shutil.which("quantum-lattice")
-    if installed is not None:
-        subprocess.Popen([installed])
-    else:
-        subprocess.Popen([get_python(),os.path.join(get_qh_path(),"bin","quantum-lattice")])
+    subprocess.Popen(get_qh_command())

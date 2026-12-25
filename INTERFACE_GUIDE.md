@@ -1228,7 +1228,7 @@ the GUI. Retrofitting this onto another mode:
    Use `codeview.format_value(qtwrap,name)`/`format_array(qtwrap,name)` to
    turn a field's raw text into the Python literal for that line - `format_value`
    falls back to embedding the raw text verbatim as a `lambda r: <text>`
-   body for the handful of fields (e.g. `crystalfield`, strain profiles)
+   body for the handful of fields (e.g. `mAB`, `fermi`, strain profiles)
    that can hold a position-dependent expression instead of a plain number,
    mirroring `qtwrap.get()`'s own `eval("lambda r: "+text)` fallback.
    A field the real code casts with `int(...)` (e.g. a mode's `nsides`/
@@ -1331,6 +1331,9 @@ plan this was built from).
   `__getattr__` returning a small `_FieldStub` (so
   `hamiltoniantype.get_type()`'s `getattr(form,"hamiltonian_type",
   None).currentText()` works against it the same as a real combobox).
+  `get()` parses the text with `qtwrap.string2value()`, the same function
+  as the page's own `get()`, so a formula such as `cos(r[0])` means the
+  same in a child process. Do not give `DictForm` a parser of its own.
 - **Warnings from a child process** - a calculation that finishes with a
   caveat (today: an SCF that stopped at its Max iterations cap) reports it
   through `common.warn(window,title,content)`, never `print()`. In-process

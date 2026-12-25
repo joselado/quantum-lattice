@@ -693,6 +693,20 @@ def string2array(v):
         return np.array(v)
 
 
+def string2value(v):
+    """Convert the text of a scalar field into its value: a number, or a
+    function of the position when the text is an expression in r, such as
+    "cos(r[0])". Raises if the text is neither. The one parser of get() and
+    of dictform.DictForm.get(), since the names an expression can use are
+    the ones of this module (every numpy function, and np)."""
+    try: return float(v)
+    except (TypeError,ValueError): pass
+    if "import os" in v: raise ValueError("suspicious field value: %r"%v) # silly sanity check
+    a = eval("lambda r: "+v.replace("\n",""))
+    a([0.,0.,0.]) # try the function
+    return a
+
+
 @_form_thread_only
 def get_array(page,name):
     """Get an array from a cell"""
@@ -709,29 +723,20 @@ def get(page,name,string=False,default=0.0):
       return default
   out = obj.text()
   if string: return out # return as string
-  try: # if it is a number
-      return float(out) # return as float
-  except: # execute
-      try:
-          if "import os" in out: raise # silly sanity check
-          expr = out.replace("\n","")
-          a = eval("lambda r: "+expr) # execute the string
-          # try the function
-          a([0.,0.,0.])
-          return a
-      except:
-          # unlike a missing widget (an internal wiring bug, silent), this
-          # means the user typed something that isn't a number or a valid
-          # r->value formula - worth a visible InfoBar, since get()'s old
-          # behavior of silently resetting to `default` and only printing
-          # under holler() let a calculation quietly run on defaults with
-          # no clue why the field's value didn't take effect.
-          if holler(): print(name,"invalid value",repr(out),"set to",default)
-          InfoBar.warning(title="Invalid value",
-              content="\"%s\" isn't a valid entry for %s - using %s instead."%(out,name.replace("_"," "),default),
-              parent=page,duration=6000,position=InfoBarPosition.TOP)
-          _modify_impl(page,name,default) # set this value
-          return default
+  try: return string2value(out)
+  except:
+      # unlike a missing widget (an internal wiring bug, silent), this
+      # means the user typed something that isn't a number or a valid
+      # r->value formula - worth a visible InfoBar, since get()'s old
+      # behavior of silently resetting to `default` and only printing
+      # under holler() let a calculation quietly run on defaults with
+      # no clue why the field's value didn't take effect.
+      if holler(): print(name,"invalid value",repr(out),"set to",default)
+      InfoBar.warning(title="Invalid value",
+          content="\"%s\" isn't a valid entry for %s - using %s instead."%(out,name.replace("_"," "),default),
+          parent=page,duration=6000,position=InfoBarPosition.TOP)
+      _modify_impl(page,name,default) # set this value
+      return default
 
 
 
