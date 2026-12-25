@@ -80,7 +80,7 @@ def initialize():
     # call turn_spinful() themselves, so they must be skipped outright for
     # "Spinless" rather than called with a zero-ish value
     h.add_zeeman(qtwrap.get_array("exchange")) # Zeeman field
-    if check("rashba"): h.add_rashba(get("rashba"))  # Rashba field
+    h.add_rashba(get("rashba"))  # Rashba field
     latticeterms.add_staggered_term(h,"mAF",get("mAF"),getbox("lattice"))  # AF order
     latticeterms.add_lattice_term(h,"kanemele",get("kanemele"),getbox("lattice")) # intrinsic SOC
   latticeterms.add_staggered_term(h,"mAB",get("mAB"),getbox("lattice"))  # sublattice imbalance

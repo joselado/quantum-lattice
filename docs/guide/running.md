@@ -59,6 +59,8 @@ no terminal.
 - **Invalid value**: a field holds text that is not a number, or not a valid
   expression. The calculation still runs, with the default value of that
   field, and the field is reset to it. Check the field the message names.
+  In Ribbons, Solve SCF shows this message once the loop has finished, and the
+  field keeps its text.
 - **Calculation failed**: the calculation stopped with an error. The message
   shows the last line of the error, which in most cases names the problem.
   Common causes are a combination pyqula rejects, such as an empty geometry

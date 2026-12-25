@@ -15,7 +15,7 @@ inputs for a subprocess-based calculation is just "call save_interface()
 to a file" (see qtwrap.run_calculation_subprocess()), not a bespoke
 per-handler field list to keep in sync by hand.
 """
-from .qtwrap import string2array, string2value
+from .qtwrap import string2array, string2value, invalid_value_text, leave_warning
 import numpy as np
 
 
@@ -50,17 +50,18 @@ class DictForm:
         # mirrors qtwrap.get()'s own contract exactly: never raises to the
         # caller, always falls back to `default` on anything unparseable -
         # including a malformed position-dependent expression (haldane/
-        # kanemele/mAB/mAF/fermi can hold an expression in r instead of a
-        # plain number) that fails string2value()'s test-call. Without
-        # this, such a field would silently work for every in-process
-        # handler (which already tolerates it this way) but blow up here -
-        # the one path currently routed through DictForm - with an
-        # inconsistent, harder-to-explain failure.
+        # kanemele/rashba/mAB/mAF/fermi can hold an expression in r instead
+        # of a plain number) that fails string2value()'s test-call - and
+        # says so, with the page's own words. The field is then set to the
+        # default, also as on the page, so a field read twice warns once.
         v = self._raw(name,default)
+        if string: return str(v)
         try:
-            if string: return str(v)
             return string2value(v)
         except Exception:
+            if name in self._snapshot:
+                leave_warning("Invalid value",invalid_value_text(name,v,default))
+                self._snapshot[name] = dict(self._snapshot[name],value=default)
             return default
 
     def getbox(self,name):

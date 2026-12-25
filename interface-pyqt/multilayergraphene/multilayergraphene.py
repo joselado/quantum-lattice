@@ -87,7 +87,7 @@ def initialize():
     # call turn_spinful() themselves, so they must be skipped outright for
     # "Spinless" rather than called with a zero-ish value
     h.add_zeeman(qtwrap.get_array("exchange")) # Zeeman fields
-    if abs(get("rashba")) > 0.0: h.add_rashba(get("rashba"))  # Rashba field
+    h.add_rashba(get("rashba"))  # Rashba field
     latticeterms.add_staggered_term(h,"mAF",get("mAF"),"Honeycomb")  # AF order
     if abs(get("kanemele"))>0.0:  h.add_kane_mele(get("kanemele")) # intrinsic SOC
     if abs(get("antikanemele"))>0.0:  h.add_anti_kane_mele(get("antikanemele"))

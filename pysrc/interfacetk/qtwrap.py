@@ -707,6 +707,12 @@ def string2value(v):
     return a
 
 
+def invalid_value_text(name,text,default):
+    """The warning for a field whose text string2value() cannot read, the
+    same from the page and from a child process."""
+    return "\"%s\" isn't a valid entry for %s - using %s instead."%(text,name.replace("_"," "),default)
+
+
 @_form_thread_only
 def get_array(page,name):
     """Get an array from a cell"""
@@ -733,7 +739,7 @@ def get(page,name,string=False,default=0.0):
       # no clue why the field's value didn't take effect.
       if holler(): print(name,"invalid value",repr(out),"set to",default)
       InfoBar.warning(title="Invalid value",
-          content="\"%s\" isn't a valid entry for %s - using %s instead."%(out,name.replace("_"," "),default),
+          content=invalid_value_text(name,out,default),
           parent=page,duration=6000,position=InfoBarPosition.TOP)
       _modify_impl(page,name,default) # set this value
       return default
@@ -1132,6 +1138,13 @@ def notify_warning(parent,title,content):
 # scratch dir, and run_calculation_subprocess() shows them once the child
 # exits successfully.
 WARNINGS_FILE = "WARNINGS.TXT"
+
+
+def leave_warning(title,content):
+    """Write a warning of a child process, which has no page to show it on,
+    where run_calculation_subprocess() looks for it"""
+    content = " ".join(content.split()) # one warning per line
+    with open(WARNINGS_FILE,"a") as f: f.write(title+"\t"+content+"\n")
 
 
 @_gui_thread_only

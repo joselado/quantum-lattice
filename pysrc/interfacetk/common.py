@@ -612,7 +612,7 @@ def warn(window,title,content):
   if isinstance(page,QtWidgets.QWidget):
       qtwrap.notify_warning(page,title,content)
   else:
-      with open(qtwrap.WARNINGS_FILE,"a") as f: f.write(title+"\t"+content+"\n")
+      qtwrap.leave_warning(title,content)
 
 
 # the causes pyqula records in scf.held_by that hold the loop whatever its

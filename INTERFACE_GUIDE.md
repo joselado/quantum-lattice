@@ -1334,8 +1334,12 @@ plan this was built from).
   `get()` parses the text with `qtwrap.string2value()`, the same function
   as the page's own `get()`, so a formula such as `cos(r[0])` means the
   same in a child process. Do not give `DictForm` a parser of its own.
+  Text that is not a value leaves the page's "Invalid value" warning, once
+  per field. Do not guard a term with `abs(get(name))>0`: `get()` returns
+  a function for a formula, and `abs()` fails on it.
 - **Warnings from a child process** - a calculation that finishes with a
-  caveat (today: an SCF that stopped at its Max iterations cap) reports it
+  caveat (an SCF that stopped at its Max iterations cap, or a field whose
+  text `DictForm.get()` could not read) reports it
   through `common.warn(window,title,content)`, never `print()`. In-process
   that is `qtwrap.notify_warning()`, a persistent `InfoBar.warning` on the
   handler's page; under a `DictForm` there is no page, so it appends

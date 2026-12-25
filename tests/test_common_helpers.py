@@ -294,9 +294,51 @@ def test_dictform_reads_a_field_like_the_page(text):
     else: assert page == child == 0.3
 
 
-@pytest.mark.parametrize("text", ["nonsense(", "import os", "unknown(r[0])"])
-def test_dictform_falls_back_on_a_bad_field(text):
-    assert Form(mAB=text).get("mAB") == 0.0
+@pytest.mark.parametrize("text", ["nonsense(", "import os", "coss(r[0])", ""])
+def test_dictform_warns_once_on_a_bad_field(text):
+    form = Form(mAB=text)
+    assert form.get("mAB") == form.get("mAB") == 0.0
+    lines = open(qtwrap.WARNINGS_FILE).read().splitlines()
+    assert lines == ["Invalid value\t" + qtwrap.invalid_value_text("mAB", text, 0.0)]
+
+
+def test_dictform_is_silent_on_a_missing_field():
+    assert Form().get("mAB") == 0.0 and Form().get("mAB", default=None) is None
+    assert not os.path.exists(qtwrap.WARNINGS_FILE)
+
+
+def test_1d_mean_field_warns_on_a_typo(monkeypatch):
+    # through the real child process: the solve runs with the default value
+    # of the field, and the page shows the same warning as any other button
+    from _handler_harness import activate, import_mode, run_button, set_field
+    m = import_mode("1d")
+    activate(m)
+    shown = []
+    monkeypatch.setattr(qtwrap, "notify_warning", lambda p, t, c: shown.append((t, c)))
+    for name, value in [("ribbon_width", "2"), ("nk_scf", "4"), ("U", "0.0"),
+                        ("rashba", "coss(r[0])")]:
+        set_field(m, name, value)
+    run_button(m, "solve_scf")
+    assert os.path.exists("hamiltonian.pkl")
+    assert ("Invalid value", qtwrap.invalid_value_text("rashba", "coss(r[0])", 0.0)) in shown
+
+
+@pytest.mark.parametrize("mode", ["0d", "1d", "2d", "3d", "multilayergraphene"])
+def test_rashba_takes_a_formula(mode):
+    # 1d, 3d and multilayergraphene compared the field with zero through abs(), which fails on
+    # a function; pyqula evaluates it at the middle of each bond
+    from _handler_harness import activate, import_mode, set_field
+    m = import_mode(mode)
+    activate(m)
+    def bloch(text):
+        set_field(m, "rashba", text)
+        h = m.initialize()
+        return np.array(h.get_hk_gen()([0.13, 0.21, 0.34]))
+    zero, number = bloch("0.0"), bloch("0.3")
+    assert np.allclose(bloch("0.3+0*r[0]"), number)  # a constant formula is the number
+    varying = bloch("0.3*cos(r[0])")
+    assert np.allclose(varying, varying.conj().T)
+    assert not np.allclose(varying, zero) and not np.allclose(varying, number)
 
 
 def test_formula_reaches_the_1d_mean_field(monkeypatch):
